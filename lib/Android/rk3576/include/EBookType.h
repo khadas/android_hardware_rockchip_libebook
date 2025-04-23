@@ -74,7 +74,7 @@ enum EBookMode
     EBOOK_PART_GLD16 = 10,
     EBOOK_PART_GCC16 = 11,
     EBOOK_A2         = 12,
-    EBOOK_A2_DITHER  = 13,
+    EBOOK_A2_FAST    = 13,
     EBOOK_DU         = 14,
     EBOOK_DU4        = 15,
     EBOOK_A2_ENTER   = 16,
