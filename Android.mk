@@ -32,8 +32,33 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+
+ifeq ($(strip $(BUILD_WITH_RK_EBOOK)) $(strip $(BOARD_USES_EBOOK_HWC)),true false)
+
 LOCAL_PATH := $(call my-dir)
-ifeq ($(strip $(BOARD_USES_LIBEBOOK)),true)
+
+include $(CLEAR_VARS)
+LOCAL_MODULE_SUFFIX := .so
+LOCAL_MODULE := librkcfa
+LOCAL_MODULE_TAGS := optional
+LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+LOCAL_PROPRIETARY_MODULE := true
+LOCAL_SRC_FILES_arm := rkcfa/lib/librkcfa.so
+LOCAL_32_BIT_ONLY := true
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+
+ifeq (${TARGET_ARCH},arm64)
+include $(CLEAR_VARS)
+LOCAL_MODULE_SUFFIX := .so
+LOCAL_MODULE := librkcfa
+LOCAL_MODULE_TAGS := optional
+LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+LOCAL_PROPRIETARY_MODULE := true
+LOCAL_SRC_FILES_arm64 := rkcfa/lib64/librkcfa.so
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
+endif
 
 TARGET_SOC_PLATFORM := rk3576
 
