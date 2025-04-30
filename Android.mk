@@ -76,7 +76,8 @@ LOCAL_MODULE_CLASS := SHARED_LIBRARIES
 LOCAL_MODULE_SUFFIX := .so
 LOCAL_SHARED_LIBRARIES := \
   liblog \
-  libz
+  libz \
+  librkcfa
 
 LOCAL_PROPRIETARY_MODULE := true
 
