@@ -67,17 +67,26 @@ public:
                             int *height_mm);
 
     /**
+     * @brief 设置EBook电源模式
+     *
+     * @param power_mode [IN] 电源模式
+     *
+     * @return EBookError::
+     *         - None, success
+     *         - Other, fail
+     */
+    EBookError SetEBookPowerMode(int power_mode);
+
+    /**
      * @brief 同步处理模式，EB算法完全执行完成后返回
      *
      * @param int_src   [IN] 输入图像信息
-     * @param mode      [IN] 输入的显示模式信息
      * @param out_fence [OUT] 返回完成输入图像转换的Fence标志
      * @return EBookError:
      *         - None, success
      *         - Other, fail
      */
-    EBookError Commit(const EBookImageInfo *next_frame, EBookMode mode,
-                      int *out_fence);
+    EBookError Commit(const EBookImageInfo *next_frame, int *out_fence);
 
 private:
     std::shared_ptr<EBook> mEBook_;

@@ -368,6 +368,9 @@ int main(int argc, char **argv) {
   src.mBufferInfo_.uBufferId_ = src_buffer->GetBufferId();
   src.mBufferInfo_.iSize_ = src_buffer->GetSize();
 
+  src.mRefreshInfo_.mRefreshMode_ = mode.ebook_mode;
+  src.mRefreshInfo_.bOnceFullRefresh_ = false;
+
   src.mCrop_.iLeft_ = input_image.x;
   src.mCrop_.iTop_ = input_image.y;
   src.mCrop_.iRight_ = input_image.x + input_image.crop_w;
@@ -379,7 +382,7 @@ int main(int argc, char **argv) {
 
   // 6. Commit
   int finish_fence = -1;
-  error = ebook_api->Commit(&src, mode.ebook_mode, &finish_fence);
+  error = ebook_api->Commit(&src, &finish_fence);
   if (error != EBookError::None) {
     fprintf(stderr, "EBook RunAsync fail\n");
     return -1;

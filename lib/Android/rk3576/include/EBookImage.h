@@ -76,10 +76,18 @@ public:
     bool isValid() const;
 };
 
+class EBookRefreshInfo
+{
+public:
+    EBookMode mRefreshMode_; /* 描述刷新模式 */
+    bool bOnceFullRefresh_; /* 描述是否为单次全刷模式 */
+};
+
 class EBookImageInfo
 {
 public:
     EBookBufferInfo mBufferInfo_; /* 描述图像信息结构 */
+    EBookRefreshInfo mRefreshInfo_; /* 描述图像刷新信息结构 */
     EBookRect mCrop_;             /* 描述图像crop信息结构 */
     EBookUniqueFd
         mAcquireFence_; /* AcquireFence，标志源图像已完成，可进行读写操作 */
