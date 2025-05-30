@@ -17,8 +17,8 @@
 #define STR(x)                 STR_HELPER(x)
 
 #define EBOOK_VERSION_MAJOR    1
-#define EBOOK_VERSION_MINOR    0
-#define EBOOK_VERSION_REVISION 1
+#define EBOOK_VERSION_MINOR    1
+#define EBOOK_VERSION_REVISION 0
 #define EBOOK_VERSION_SUFFIX   ""
 
 #define EBOOK_CORE_VERSION                                   \

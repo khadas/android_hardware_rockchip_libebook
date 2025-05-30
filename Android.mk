@@ -33,7 +33,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-ifeq ($(strip $(BUILD_WITH_RK_EBOOK)) $(strip $(BOARD_USES_EBOOK_HWC)),true false)
+ifeq ($(strip $(BUILD_WITH_RK_EBOOK)),true)
 
 LOCAL_PATH := $(call my-dir)
 

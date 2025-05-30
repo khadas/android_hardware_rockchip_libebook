@@ -1,4 +1,4 @@
 #pragma once
 
-#define GIT_REVISION "47f83c3"
-#define BUILD_TIMESTAMP "2025-04-23T14:05:49"
+#define GIT_REVISION "925434f"
+#define BUILD_TIMESTAMP "2025-05-30T15:54:42"
