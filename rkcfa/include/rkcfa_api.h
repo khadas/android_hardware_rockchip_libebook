@@ -16,7 +16,7 @@
 //
 //////////////////////////////////////////////////////////////////////////
 //
-// Last update on 2025-03-27 for SDK version v0.10.0
+// Last update on 2025-05-20 for SDK version v0.12.0
 
 #ifndef _RKCFA_API_H_
 #define _RKCFA_API_H_
@@ -159,6 +159,13 @@ typedef struct _rkcfa_proc_params
     uint32_t        nStretchBlack;      // stretch black level, range: [0, 127], default: 0
     uint32_t        nStretchWhite;      // stretch white level, range: [128, 255], default: 255
 
+    /* new in v0.11.0 */
+    uint32_t        nRegalType;         // regal type, range: [0,1], default: 1
+
+    /* new in v0.12.0 */
+    uint32_t        eDisplayMode;       // display update mode, range: [0, 23], default: 7
+    uint32_t        bContrastEqual;     // switch contrast equalization ON or OFF, default: 0. (ONLY for `RKCFA_PLAT_COMMON`)
+
     uint32_t        aReserved[8];       // reserved data, for future use
 } rkcfa_proc_params;
 
@@ -208,9 +215,12 @@ int rkcfa_get_version(int strLength, char *pVersionStr);
  *      rkcfa_proc_params *pProcParam - a pointer of the API execution parameters
  * @return: error code, 0 indicates everything is ok.
  * @details: default parameter values will be set as blow:
- *  - set 'nColorDepth/nContrastGain/nSaturationGain/nLuminanceGain/nSharpenGain' to '64/64/64/64/0'.
- *  - set 'nA2AlgoType/nA2CompLevel/bA2Modulate' to '2/64/1'.
+ *  - set 'nColorDepth/nContrastGain/nSaturationGain/nLuminanceGain/nSharpenGain' to '64/64/64/64/32'.
  *  - set 'nStretchBlack/nStretchWhite' to '0/255'.
+ *  - set 'bDither/nRegalType' to '1/5'.
+ *  - set 'nA2AlgoType/nA2CompLevel/bA2Modulate' to '11/64/1'.
+ *  - set 'bForceRunWithCpu/bDeFalseColor4Gray' to '0/0'.
+ *  - set 'eDisplayMode/bContrastEqual' to '7/0'.
  */
 int rkcfa_reset_params(rkcfa_proc_params *pProcParam);
 
