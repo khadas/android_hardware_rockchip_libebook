@@ -43,7 +43,7 @@ LOCAL_MODULE := librkcfa
 LOCAL_MODULE_TAGS := optional
 LOCAL_MODULE_CLASS := SHARED_LIBRARIES
 LOCAL_PROPRIETARY_MODULE := true
-LOCAL_SRC_FILES_arm := rkcfa/lib/librkcfa.so
+LOCAL_SRC_FILES_arm := lib/rkcfa/Android/armeabi-v7a/librkcfa.so
 LOCAL_32_BIT_ONLY := true
 LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
@@ -55,20 +55,33 @@ LOCAL_MODULE := librkcfa
 LOCAL_MODULE_TAGS := optional
 LOCAL_MODULE_CLASS := SHARED_LIBRARIES
 LOCAL_PROPRIETARY_MODULE := true
-LOCAL_SRC_FILES_arm64 := rkcfa/lib64/librkcfa.so
+LOCAL_SRC_FILES_arm64 := lib/rkcfa/Android/arm64-v8a/librkcfa.so
 LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_PREBUILT)
 endif
 
-TARGET_SOC_PLATFORM := rk3576
+include $(CLEAR_VARS)
+LOCAL_MODULE_SUFFIX := .a
+LOCAL_MODULE := librga
+LOCAL_MODULE_TAGS := optional
+LOCAL_MODULE_CLASS := STATIC_LIBRARIES
+LOCAL_PROPRIETARY_MODULE := true
+LOCAL_SRC_FILES_arm := lib/rga/Android/armeabi-v7a/librga.a
+LOCAL_32_BIT_ONLY := true
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
 
-# rk3576
-ifneq ($(filter rk3576, $(strip $(TARGET_BOARD_PLATFORM))), )
-TARGET_SOC_PLATFORM := rk3576
+ifeq (${TARGET_ARCH},arm64)
+include $(CLEAR_VARS)
+LOCAL_MODULE_SUFFIX := .a
+LOCAL_MODULE := librga
+LOCAL_MODULE_TAGS := optional
+LOCAL_MODULE_CLASS := STATIC_LIBRARIES
+LOCAL_PROPRIETARY_MODULE := true
+LOCAL_SRC_FILES_arm64 := lib/rga/Android/arm64-v8a/librga.a
+LOCAL_CHECK_ELF_FILES := false
+include $(BUILD_PREBUILT)
 endif
-
-# SVEP lib
-TARGET_SVEP_LIB_PATH := lib/Android/$(TARGET_SOC_PLATFORM)/
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := libebook
@@ -79,20 +92,43 @@ LOCAL_SHARED_LIBRARIES := \
   libz \
   librkcfa
 
-LOCAL_PROPRIETARY_MODULE := true
+LOCAL_STATIC_LIBRARIES := librga
 
-ifneq ($(strip $(TARGET_2ND_ARCH)), )
-LOCAL_MULTILIB := both
-LOCAL_SRC_FILES_$(TARGET_ARCH) := $(TARGET_SVEP_LIB_PATH)/$(TARGET_CPU_ABI)/libebook.so
-LOCAL_SRC_FILES_$(TARGET_2ND_ARCH) := $(TARGET_SVEP_LIB_PATH)/$(TARGET_2ND_CPU_ABI)/libebook.so
-else
-LOCAL_SRC_FILES_$(TARGET_ARCH) := $(TARGET_SVEP_LIB_PATH)/$(TARGET_CPU_ABI)/libebook.so
-endif
+LOCAL_SRC_FILES := \
+  allocator/src/allocator/EBookAllocator.cpp \
+  allocator/src/allocator/ion.c \
+  allocator/src/buffer/EBookBuffer.cpp \
+  allocator/src/buffer/EBookBufferQueue.cpp \
+  src/EBookApi.cpp \
+  src/EBook.cpp \
+  src/EBookCtx.cpp \
+  src/EBookImage.cpp \
+  src/EBookBackend/EBookBackend.cpp \
+  src/EBookBackend/EBookCvtCommit.cpp \
+  src/sw-sync/sync.c \
+  src/utils/autolock.cpp \
+  src/utils/EBookDebug.cpp \
+  src/utils/worker.cpp \
+  src/utils/android_utils.cpp \
+  src/utils/drm_utils.cpp \
+  src/utils/utils.cpp \
+  src/utils/Log.cpp \
+  src/utils/Effect.cpp
+
+LOCAL_C_INCLUDES := \
+  $(LOCAL_PATH)/include \
+  $(LOCAL_PATH)/allocator/include \
+  $(LOCAL_PATH)/lib/rga/include \
+  $(LOCAL_PATH)/lib/rkcfa/include
+
+LOCAL_MODULE_TAGS := optional
+LOCAL_PROPRIETARY_MODULE := true
+LOCAL_CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field
 LOCAL_CHECK_ELF_FILES := false
 LOCAL_MODULE_SUFFIX := .so
-include $(BUILD_PREBUILT)
+include $(BUILD_SHARED_LIBRARY)
 
 subdir_makefiles=$(call first-makefiles-under,$(LOCAL_PATH))
 $(foreach mk,$(subdir_makefiles),$(info including $(mk) ...)$(eval include $(mk)))
 
-endif
+endif # BUILD_WITH_RK_EBOOK

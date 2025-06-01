@@ -52,12 +52,14 @@ LOCAL_SHARED_LIBRARIES := \
   libebook
 
 LOCAL_C_INCLUDES := \
-	${LOCAL_PATH}/include \
-	${TARGET_EBOOK_HEAD_PATH}
+    ${LOCAL_PATH}/include \
+    hardware/rockchip/libebook/include \
+    hardware/rockchip/libebook/allocator/include
 
 LOCAL_SRC_FILES :=  \
-	src/main.cpp \
+    src/main.cpp \
 
+LOCAL_CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable
 LOCAL_VENDOR_MODULE := true
 LOCAL_CHECK_ELF_FILES := false
 include $(BUILD_EXECUTABLE)

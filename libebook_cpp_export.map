@@ -1,0 +1,9 @@
+{
+    global:
+        *EBookApi*;
+        sync_wait*;
+        *LogLevel*;
+        _ZN11EBookBuffer*;
+    local:
+        *;
+};
