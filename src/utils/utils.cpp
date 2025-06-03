@@ -11,7 +11,7 @@
  *****************************************************************************/
 
 #include "rga.h"
-#include "utils.h"
+#include "utils/utils.h"
 
 static int get_compatible_format(int format)
 {

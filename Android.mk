@@ -61,38 +61,14 @@ include $(BUILD_PREBUILT)
 endif
 
 include $(CLEAR_VARS)
-LOCAL_MODULE_SUFFIX := .a
-LOCAL_MODULE := librga
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := STATIC_LIBRARIES
-LOCAL_PROPRIETARY_MODULE := true
-LOCAL_SRC_FILES_arm := lib/rga/Android/armeabi-v7a/librga.a
-LOCAL_32_BIT_ONLY := true
-LOCAL_CHECK_ELF_FILES := false
-include $(BUILD_PREBUILT)
-
-ifeq (${TARGET_ARCH},arm64)
-include $(CLEAR_VARS)
-LOCAL_MODULE_SUFFIX := .a
-LOCAL_MODULE := librga
-LOCAL_MODULE_TAGS := optional
-LOCAL_MODULE_CLASS := STATIC_LIBRARIES
-LOCAL_PROPRIETARY_MODULE := true
-LOCAL_SRC_FILES_arm64 := lib/rga/Android/arm64-v8a/librga.a
-LOCAL_CHECK_ELF_FILES := false
-include $(BUILD_PREBUILT)
-endif
-
-include $(CLEAR_VARS)
 LOCAL_MODULE := libebook
 LOCAL_MODULE_CLASS := SHARED_LIBRARIES
 LOCAL_MODULE_SUFFIX := .so
 LOCAL_SHARED_LIBRARIES := \
   liblog \
   libz \
-  librkcfa
-
-LOCAL_STATIC_LIBRARIES := librga
+  librkcfa \
+  librga
 
 LOCAL_SRC_FILES := \
   allocator/src/allocator/EBookAllocator.cpp \

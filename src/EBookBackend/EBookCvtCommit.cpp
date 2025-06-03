@@ -18,16 +18,14 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <sys/mman.h>
-
 #include <math.h>
-// Use im2d api
-#include <im2d.hpp>
-#include "RockchipRga.h"
-#include "sw-sync/sw_sync.h"
-#include "utils.h"
+
 #include "EBookBackend/EBookBackend.h"
 #include "EBookBackend/EBookCvtCommit.h"
 #include "buffer/drm_fourcc.h"
+#include "im2d.hpp"
+#include "sw-sync/sw_sync.h"
+#include "utils/utils.h"
 #include "utils/Log.h"
 #include "utils/Effect.h"
 #include "EBookType.h"
@@ -313,17 +311,6 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 	memset(&dst_rect, 0, sizeof(dst_rect));
 	memset(&pat_rect, 0, sizeof(pat_rect));
 
-	rga_buffer_handle_t src_handle = importbuffer_fd(
-		srcBuffer.mBufferInfo_.iFd_, srcBuffer.mBufferInfo_.iSize_);
-	if (src_handle == 0)
-	{
-		EB_ALOGE("src import fail, w=%d, h=%d format=%s",
-					srcBuffer.mBufferInfo_.iWidth_,
-					srcBuffer.mBufferInfo_.iHeight_,
-					getDrmFourccString(srcBuffer.mBufferInfo_.iFormat_));
-		return -1;
-	}
-
 	int src_rga_format = 0;
 	if (srcBuffer.mBufferInfo_.iFormat_ == DRM_FORMAT_XBGR8888)
 		src_rga_format = fourcc_cvt_to_rga_format(DRM_FORMAT_ABGR8888);
@@ -331,10 +318,9 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 		src_rga_format =
 			fourcc_cvt_to_rga_format(srcBuffer.mBufferInfo_.iFormat_);
 
-	src = wrapbuffer_handle(src_handle, srcBuffer.mBufferInfo_.iWidth_,
-							srcBuffer.mBufferInfo_.iHeight_, src_rga_format,
-							srcBuffer.mBufferInfo_.iStride_,
-							srcBuffer.mBufferInfo_.iHeightStride_);
+	src = wrapbuffer_fd(srcBuffer.mBufferInfo_.iFd_, srcBuffer.mBufferInfo_.iWidth_,
+		srcBuffer.mBufferInfo_.iHeight_, src_rga_format, srcBuffer.mBufferInfo_.iStride_,
+		srcBuffer.mBufferInfo_.iHeightStride_);
 
 	// AFBC format
 	if (srcBuffer.mBufferInfo_.uMask_ & EBookBufferMask::EB_AFBC_FORMATE)
@@ -348,6 +334,22 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 	src_rect.y      = ALIGN_DOWN(srcBuffer.mCrop_.iTop_, YUV_ALIGN);
 	src_rect.width  = ALIGN_DOWN(srcBuffer.mCrop_.Width(), YUV_ALIGN);
 	src_rect.height = ALIGN_DOWN(srcBuffer.mCrop_.Height(), YUV_ALIGN);
+
+	int dst_rga_format = 0;
+	if (dstBuffer->GetFourccFormat() == DRM_FORMAT_XBGR8888)
+		dst_rga_format = fourcc_cvt_to_rga_format(DRM_FORMAT_ABGR8888);
+	else
+		dst_rga_format = fourcc_cvt_to_rga_format(dstBuffer->GetFourccFormat());
+
+	dst = wrapbuffer_fd(dstBuffer->GetFd(), dstBuffer->GetWidth(),
+		dstBuffer->GetHeight(), dst_rga_format, dstBuffer->GetStride(),
+		dstBuffer->GetHeightStride());
+
+	// Set src rect info
+	dst_rect.x      = 0;
+	dst_rect.y      = 0;
+	dst_rect.width  = ALIGN_DOWN(dstBuffer->GetWidth(), YUV_ALIGN);
+	dst_rect.height = ALIGN_DOWN(dstBuffer->GetHeight(), YUV_ALIGN);
 
 	// Src is rgb?
 	bool srcIsRgb = false;
@@ -382,34 +384,6 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 		default: dstIsRgb = false; break;
 	}
 
-	rga_buffer_handle_t dst_handle =
-		importbuffer_fd(dstBuffer->GetFd(), dstBuffer->GetSize());
-	if (dst_handle == 0)
-	{
-		EB_ALOGE("dst import fail, w=%d, h=%d format=%s", dstBuffer->GetWidth(),
-					dstBuffer->GetHeight(),
-					getDrmFourccString(dstBuffer->GetFourccFormat()));
-		if (src_handle) releasebuffer_handle(src_handle);
-		return -1;
-	}
-
-	int dst_rga_format = 0;
-	if (dstBuffer->GetFourccFormat() == DRM_FORMAT_XBGR8888)
-		dst_rga_format = fourcc_cvt_to_rga_format(DRM_FORMAT_ABGR8888);
-	else
-		dst_rga_format = fourcc_cvt_to_rga_format(dstBuffer->GetFourccFormat());
-
-	dst =
-		wrapbuffer_handle(dst_handle, dstBuffer->GetWidth(),
-							dstBuffer->GetHeight(), dstBuffer->GetFourccFormat(),
-							dstBuffer->GetStride(), dstBuffer->GetHeightStride());
-
-	// Set src rect info
-	dst_rect.x      = 0;
-	dst_rect.y      = 0;
-	dst_rect.width  = ALIGN_DOWN(dstBuffer->GetWidth(), YUV_ALIGN);
-	dst_rect.height = ALIGN_DOWN(dstBuffer->GetHeight(), YUV_ALIGN);
-
 	// 输出色域修改为 BT601 FULL RANGE
 	if (srcIsRgb && !dstIsRgb)
 	{
@@ -425,14 +399,9 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 		EB_ALOGD_IF("call im2d convert %s to %s Success",
 					getDrmFourccString(srcBuffer.mBufferInfo_.iFormat_),
 					getDrmFourccString(dstBuffer->GetFourccFormat()));
-
-		if (src_handle) releasebuffer_handle(src_handle);
-		if (dst_handle) releasebuffer_handle(dst_handle);
 		return 0;
 	}
 
-	if (src_handle) releasebuffer_handle(src_handle);
-	if (dst_handle) releasebuffer_handle(dst_handle);
 	EB_ALOGE("call im2d convert %s to %s fail, ret=%d Error=%s",
 				getDrmFourccString(srcBuffer.mBufferInfo_.iFormat_),
 				getDrmFourccString(dstBuffer->GetFourccFormat()), im_state,

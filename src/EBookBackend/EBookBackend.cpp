@@ -21,15 +21,9 @@
 #include "EBookBackend/EBookBackend.h"
 #include "EBookBackend/EBookBackendType.h"
 #include "EBookContext.h"
-#include "buffer/drm_fourcc.h"
 #include "sw-sync/sync/sync.h"
 #include "sw-sync/sw_sync.h"
 #include "utils/Log.h"
-
-#include "utils.h"
-// Use im2d api
-#include <im2d.hpp>
-#include "RockchipRga.h"
 
 EBookBackend::EBookBackend() : mInit_(false) {}
 

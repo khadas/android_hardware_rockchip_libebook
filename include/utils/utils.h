@@ -17,7 +17,7 @@
  */
 
 #include <stddef.h>
-#include "android_utils.h"
+#include "utils/android_utils.h"
 #include "buffer/drm_utils.h"
 
 /*

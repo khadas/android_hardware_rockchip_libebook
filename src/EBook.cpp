@@ -26,10 +26,6 @@
 #include "utils/Log.h"
 #include "EBookVersion.h"
 
-// Use im2d api
-#include "im2d.h"
-#include "utils.h"
-
 #include "buffer/drm_fourcc.h"
 #include "buffer/drm_utils.h"
 
