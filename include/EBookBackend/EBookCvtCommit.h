@@ -108,6 +108,7 @@ private:
 	int update_enable_waveform_fix(void);
 	int set_force_full_use_regal(void);
 	int update_waiting_time(void);
+	int set_normal_repair(void);
 	void CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx);
 	void FetchAndProcessBuffer(void);
 	int ProcessBuffer(struct rgaBuffer_info_t &rgaBuffer_info);
@@ -134,7 +135,10 @@ private:
 
 	int ebc_fd = -1;
 	void *ebc_buffer_base = NULL;
-	int normalSupportRegal = 0;
+	int ebc_support_regal = 0;
+	int normal_support_repair = 0;
+	int normal_repair_en = 0;
+	int bw_repair_en = 0;
 	struct ebc_buf_info_t ebc_buf_info;
 	struct ebc_buf_info_t commit_buf_info;
 	int gLastEpdMode = EPD_PART_GC16;

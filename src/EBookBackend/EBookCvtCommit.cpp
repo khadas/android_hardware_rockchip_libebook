@@ -121,7 +121,8 @@ int EBookCvtCommit::Init(void)
 	gray16_buffer = (int *)(vaddr_real + commit_buf_info.offset);
 	gray16_fd = commit_buf_info.dma_buf_fd;
 
-	ioctl(ebc_fd, EBC_GET_NORMAL_REPAIR, &normalSupportRegal);
+	ioctl(ebc_fd, EBC_GET_SUPPORT_REGAL, &ebc_support_regal);
+	ioctl(ebc_fd, EBC_GET_NORMAL_REPAIR, &normal_support_repair);
 
 	int output_format = ebc_buf_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12;
 	for (int i = 0; i < MaxRgaBuffers; i ++) {
@@ -623,7 +624,6 @@ int EBookCvtCommit::PostEink(int *buffer, int mode, int dropable)
 
 static int fullmode_num = 50;
 static int frame_count = -1;
-static int bw_repair_en = 1;
 static int diff_percent = 50;
 
 int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
@@ -687,9 +687,6 @@ int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
 	property_get("persist.ebook.gray256_enable", value, "0");
 	rkcfa_para.bDither = atoi(value); // do dither on regal or normal
 
-	property_get("persist.ebook.normal_support_regal", value, "1");
-	int normal_support_regal = atoi(value);
-
 	if (epd_mode == EPD_A2
 		|| epd_mode == EPD_A2_FAST
 		|| epd_mode == EPD_DU
@@ -697,12 +694,10 @@ int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
 		|| epd_mode == EPD_DU4
 		|| epd_mode == EPD_AUTO_DU4) {
 		rkcfa_para.eAlgoType = RKCFA_TYPE_A2;  // CFA algorithm type
-	} else if (epd_mode == EPD_FULL_GLD16
-		|| epd_mode == EPD_FULL_GLR16
-		|| epd_mode == EPD_PART_GLD16
-		|| epd_mode == EPD_PART_GLR16
-		|| (epd_mode == EPD_FORCE_FULL && set_force_full_use_regal())
-		|| ((epd_mode == EPD_PART_GL16 || epd_mode == EPD_PART_GC16) && (normalSupportRegal == 1 && normal_support_regal == 1))) {
+	} else if (((epd_mode == EPD_FULL_GLD16 || epd_mode == EPD_FULL_GLR16
+				|| epd_mode == EPD_PART_GLD16 || epd_mode == EPD_PART_GLR16) && ebc_support_regal)
+		|| ((epd_mode == EPD_PART_GL16 || epd_mode == EPD_PART_GC16) && normal_support_repair && set_normal_repair())
+		|| (epd_mode == EPD_FORCE_FULL && ebc_support_regal && set_force_full_use_regal())) {
 		rkcfa_para.eAlgoType = RKCFA_TYPE_REGAL;  // do regal use rkcfa
 	}
 
@@ -801,12 +796,10 @@ int EBookCvtCommit::ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info)
 		|| epd_mode == EPD_DU4
 		|| epd_mode == EPD_AUTO_DU4) {
 		rkcfa_para.eAlgoType = RKCFA_TYPE_A2;  // CFA algorithm type
-	} else if (epd_mode == EPD_FULL_GLD16
-		|| epd_mode == EPD_FULL_GLR16
-		|| epd_mode == EPD_PART_GLD16
-		|| epd_mode == EPD_PART_GLR16
-		|| (epd_mode == EPD_FORCE_FULL && set_force_full_use_regal())
-		|| ((epd_mode == EPD_PART_GL16 || epd_mode == EPD_PART_GC16) && (normalSupportRegal == 1 && normal_support_regal == 1))) {
+	} else if (((epd_mode == EPD_FULL_GLD16 || epd_mode == EPD_FULL_GLR16
+				|| epd_mode == EPD_PART_GLD16 || epd_mode == EPD_PART_GLR16) && ebc_support_regal)
+		|| ((epd_mode == EPD_PART_GL16 || epd_mode == EPD_PART_GC16) && normal_support_repair && set_normal_repair())
+		|| (epd_mode == EPD_FORCE_FULL && ebc_support_regal && set_force_full_use_regal())) {
 		rkcfa_para.eAlgoType = RKCFA_TYPE_REGAL;  // do regal use rkcfa
 	}
 
@@ -993,6 +986,19 @@ int EBookCvtCommit::set_force_full_use_regal(void)
 	if (temp != force_full_user_regal) {
 		ioctl(ebc_fd, EBC_FORCE_FULL_USE_REGAL, &temp);
 		force_full_user_regal = temp;
+	}
+
+	return temp;
+}
+
+int EBookCvtCommit::set_normal_repair(void)
+{
+	char value[PROPERTY_VALUE_MAX];
+	property_get("persist.ebook.normal_repair_en", value, "0");
+	int temp = atoi(value);
+	if (temp != normal_repair_en) {
+		ioctl(ebc_fd, EBC_ENABLE_NORMAL_REPAIR, &temp);
+		normal_repair_en = temp;
 	}
 
 	return temp;

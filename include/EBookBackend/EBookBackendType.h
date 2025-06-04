@@ -84,6 +84,8 @@
 #define EBC_SET_REGAL_TYPE         (0x701c)
 #define EBC_FORCE_FULL_USE_REGAL   (0x701d)
 #define EBC_GET_PREV_BUFFER        (0x701e)
+#define EBC_GET_SUPPORT_REGAL      (0x701f)
+#define EBC_ENABLE_NORMAL_REPAIR   (0x7020)
 
 /*
  * ebc buf format
