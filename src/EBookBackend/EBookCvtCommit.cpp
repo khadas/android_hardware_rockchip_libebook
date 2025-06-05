@@ -509,7 +509,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 
 	char data_name[100];
 	FILE * pfile = NULL;
-	system("mkdir /data/dump/ && chmod /data/dump/ 777 ");
+	system("mkdir -p /data/dump/ && chmod 777 /data/dump/");
 	if (!multiframe) {
 		if (mode >= 0)
 			sprintf(data_name,"/data/dump/dmlayer_%s_%d_%d_%d_%d.bin", layer_name,
