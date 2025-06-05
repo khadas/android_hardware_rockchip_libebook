@@ -16,7 +16,7 @@
 //
 //////////////////////////////////////////////////////////////////////////
 //
-// Last update on 2025-05-20 for SDK version v0.12.0
+// Last update on 2025-05-28 for SDK version v0.12.2
 
 #ifndef _RKCFA_API_H_
 #define _RKCFA_API_H_
@@ -136,8 +136,8 @@ typedef struct _rkcfa_proc_params
     uint32_t        bForceRunWithCpu;   // flag to force run with CPU (please enbale this flag when the ROI area is small)
     uint32_t        bDeFalseColor4Gray; // remove falsecolor effect when showing gray image on color screen
     uint32_t        nA2CompLevel;       // compensation level for A2 type, range: [0, 128], default: 64
-    uint32_t        nA2AlgoType;        // range: {[0,2], [10,12] [20,24]} default: 2
-    uint32_t        nSharpenGain;       // sharpen gain, range: [0, 128], default: 0
+    uint32_t        nA2AlgoType;        // range: {[0,2], [10,12] [20,24]} default: 0
+    uint32_t        nSharpenGain;       // sharpen gain, range: [0, 128], default: 32
 
     /* new in v0.9.0 */
     // previous c2p pattern buffer to read (8bit single channel, used in frame-drop mechanism)
@@ -160,7 +160,7 @@ typedef struct _rkcfa_proc_params
     uint32_t        nStretchWhite;      // stretch white level, range: [128, 255], default: 255
 
     /* new in v0.11.0 */
-    uint32_t        nRegalType;         // regal type, range: [0,1], default: 1
+    uint32_t        nRegalType;         // regal type, range: [0,1], default: 5
 
     /* new in v0.12.0 */
     uint32_t        eDisplayMode;       // display update mode, range: [0, 23], default: 7
@@ -218,7 +218,7 @@ int rkcfa_get_version(int strLength, char *pVersionStr);
  *  - set 'nColorDepth/nContrastGain/nSaturationGain/nLuminanceGain/nSharpenGain' to '64/64/64/64/32'.
  *  - set 'nStretchBlack/nStretchWhite' to '0/255'.
  *  - set 'bDither/nRegalType' to '1/5'.
- *  - set 'nA2AlgoType/nA2CompLevel/bA2Modulate' to '11/64/1'.
+ *  - set 'nA2AlgoType/nA2CompLevel/bA2Modulate' to '0/64/1'.
  *  - set 'bForceRunWithCpu/bDeFalseColor4Gray' to '0/0'.
  *  - set 'eDisplayMode/bContrastEqual' to '7/0'.
  */
