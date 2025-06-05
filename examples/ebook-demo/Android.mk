@@ -33,7 +33,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 LOCAL_PATH := $(call my-dir)
-ifeq ($(strip $(BOARD_USES_LIBEBOOK)),true)
+ifeq ($(strip $(BUILD_WITH_RK_EBOOK)),true)
 
 include $(CLEAR_VARS)
 # RK3576

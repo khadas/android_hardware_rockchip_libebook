@@ -321,7 +321,19 @@ int EBookBuffer::DumpData()
     return ret;
 }
 
-int EBookBuffer::FillFromFile(const char* file_name)
+static int GetFileTotalSize(FILE* pfile, int *total_size)
+{
+    if (pfile == NULL)
+        return 0;
+
+    fseek(pfile, 0, SEEK_END);
+    *total_size = ftell(pfile);
+    fseek(pfile, 0, SEEK_SET);
+
+    return *total_size;
+}
+
+int EBookBuffer::FillFromFile(const char* file_name, int *total_size, int offset, int size)
 {
     std::lock_guard<std::mutex> lk(mtx_);
     if (!bInit_)
@@ -343,27 +355,35 @@ int EBookBuffer::FillFromFile(const char* file_name)
 
     FILE* pfile = NULL;
     pfile       = fopen(file_name, "rb");
-    if (pfile)
-    {
-        fread(cpu_addr, (size_t)(iSize_), 1, pfile);
-        fflush(pfile);
-        fclose(pfile);
-
-        EB_ALOGD_IF("Read %s success, Id=0x%" PRIx64 " w=%d h=%d stride=%d"
-                    " format=%s byte_stride=%d size=%zu, cpu_addr=%p",
-                    file_name, uId, iWidth_, iHeight_, iStride_,
-                    getDrmFourccString(uFourccFormat_), iByteStride_,
-                    (size_t)(iSize_), cpu_addr);
-    }
-    else
-    {
+    if (GetFileTotalSize(pfile, total_size) == 0) {
         EB_ALOGE("Read %s fail, Id=0x%" PRIx64 " w=%d h=%d stride=%d"
-                 " format=%s byte_stride=%d size=%zu, cpu_addr=%p",
+                 " format=%s byte_stride=%d offset=%d size=%zu, cpu_addr=%p",
                  file_name, uId, iWidth_, iHeight_, iStride_,
                  getDrmFourccString(uFourccFormat_), iByteStride_,
-                 (size_t)(iSize_), cpu_addr);
+                 offset, (size_t)(iSize_), cpu_addr);
+        goto out;
     }
 
+    if (fseek(pfile, offset, SEEK_SET) != 0) {
+        EB_ALOGE("Read %s fail, Id=0x%" PRIx64 " w=%d h=%d stride=%d"
+                 " format=%s byte_stride=%d offset=%d size=%zu, cpu_addr=%p",
+                 file_name, uId, iWidth_, iHeight_, iStride_,
+                 getDrmFourccString(uFourccFormat_), iByteStride_,
+                 offset, (size_t)(iSize_), cpu_addr);
+        goto out;
+    }
+
+    fread(cpu_addr, (size_t)(size), 1, pfile);
+    fflush(pfile);
+    fclose(pfile);
+
+    EB_ALOGD_IF("Read %s success, Id=0x%" PRIx64 " w=%d h=%d stride=%d"
+                 " format=%s byte_stride=%d offset=%d size=%zu, cpu_addr=%p",
+                 file_name, uId, iWidth_, iHeight_, iStride_,
+                 getDrmFourccString(uFourccFormat_), iByteStride_,
+                 offset, (size_t)(iSize_), cpu_addr);
+
+out:
     ret = mAllocator_->UnLock(cpu_addr, iSize_);
     if (ret)
     {

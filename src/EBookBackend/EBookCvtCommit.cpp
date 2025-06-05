@@ -53,7 +53,7 @@ EBookCvtCommit::EBookCvtCommit()
 	avgCnt_(0),
 	bSchedConfig_(false),
 	mPtrY8CacheBQ_(std::make_shared<EBookBufferQueue>(2)),
-	mPtrRgba8888CacheBQ_(std::make_shared<EBookBufferQueue>(2)),
+	mPtrAbgr8888CacheBQ_(std::make_shared<EBookBufferQueue>(2)),
 	mPtrC2PCacheBQ_(std::make_shared<EBookBufferQueue>(5))
 {
 }
@@ -276,13 +276,13 @@ int EBookCvtCommit::AllocRgaBuffer(std::shared_ptr<EBookBuffer> &dstBuffer, enum
 		mPtrCacheBQ = mPtrC2PCacheBQ_;
 	} else {
 		if (format == DRM_FORMAT_ABGR8888)
-			mPtrCacheBQ = mPtrRgba8888CacheBQ_;
+			mPtrCacheBQ = mPtrAbgr8888CacheBQ_;
 		else
 			mPtrCacheBQ = mPtrY8CacheBQ_;
 	}
 
 	dstBuffer = mPtrCacheBQ->DequeueBuffer(
-		width, height, width, format, 0, format == DRM_FORMAT_ABGR8888 ? "EBookRgbaNext" : "EBookY8Next");
+		width, height, width, format, 0, format == DRM_FORMAT_ABGR8888 ? "EBookAbgrNext" : "EBookNv12Next");
 	if (dstBuffer == NULL) {
 		EB_ALOGE("w=%d h=%d f=%s dequeue fail.", width, height, getDrmFourccString(format));
 		return -1;
@@ -547,7 +547,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 	return 0;
 }
 
-int EBookCvtCommit::Rgba8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer)
+int EBookCvtCommit::Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer)
 {
 	// ATRACE_CALL();
 
@@ -562,7 +562,7 @@ int EBookCvtCommit::Rgba8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, c
 	return 0;
 }
 
-int EBookCvtCommit::Rgba8888ToGray256ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer)
+int EBookCvtCommit::Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer)
 {
 	// ATRACE_CALL();
 
@@ -1274,7 +1274,7 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 		rgaBuffer_info.bOnceFullRefresh = abCtx->bOnceFullRefresh_;
 	}
 
-	DumpLayer("rgba", DUMP_RGBA, {.fd = srcBuffer.mBufferInfo_.iFd_, .width = ebc_buf_info.width,
+	DumpLayer("abgr", DUMP_RGBA, {.fd = srcBuffer.mBufferInfo_.iFd_, .width = ebc_buf_info.width,
 		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height * 4}, -1);
 
 	if (ebc_buf_info.panel_color) {
@@ -1287,14 +1287,14 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 		}
 	}
 
-	if (!rgaBuffer_info.panel_color) { // convert from RGBA8888 to GRAY256
-		ret = Rgba8888ToGray256ByRga(rga_buffer, srcBuffer);
+	if (!rgaBuffer_info.panel_color) { // convert from ABGR8888 to NV12
+		ret = Abgr8888ToNv12ByRga(rga_buffer, srcBuffer);
 		if (ret) {
 			EB_ALOGE("%s: Failed to prepare rga buffer for RGA rotate %d", __FUNCTION__, ret);
 			goto out;
 		}
-	} else { // copy RGBA8888
-		ret = Rgba8888CopyByRga(rga_buffer, srcBuffer);
+	} else { // copy ABGR8888
+		ret = Abgr8888CopyByRga(rga_buffer, srcBuffer);
 		if (ret) {
 			EB_ALOGE("%s: Failed to prepare rga buffer for RGA rotate %d", __FUNCTION__, ret);
 			goto out;

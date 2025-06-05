@@ -94,8 +94,8 @@ private:
 	int ConvertByRga(const EBookImageInfo &srcBuffer,const std::shared_ptr<EBookBuffer> dstBuffer);
 	int DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode);
 
-	int Rgba8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
-	int Rgba8888ToGray256ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
+	int Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
+	int Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
 	int ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info);
 	int ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info);
 	int EinkCommit(int epd_mode, int drop_prev, int dropable);
@@ -152,7 +152,7 @@ private:
 
 	int rgaBuffer_index = 0;
 	std::shared_ptr<EBookBufferQueue> mPtrY8CacheBQ_;
-	std::shared_ptr<EBookBufferQueue> mPtrRgba8888CacheBQ_;
+	std::shared_ptr<EBookBufferQueue> mPtrAbgr8888CacheBQ_;
 	std::shared_ptr<EBookBufferQueue> mPtrC2PCacheBQ_;
 	struct rgaBuffer_info_t rgaBuffer_infos[MaxRgaBuffers];
 	std::shared_ptr<EBookBuffer> rgaBuffers[MaxRgaBuffers];

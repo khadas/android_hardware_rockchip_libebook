@@ -29,21 +29,21 @@
 
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 
-static char optstr[] = "i:m:f:c:H:";
+static char optstr[] = "i:m:f:H:t:";
 
 static void usage(char *name)
 {
     fprintf(stderr, "usage: %s [-imfHc]\n", name);
     fprintf(stderr,
-            "usage: %s -i 1280x720+0+0:1280x720@NV12 -m "
-            "+mode=1 -f /data/1280x720-nv12.yuv -c 100\n",
+            "usage: %s -i 1920x2560+0,0,1920,2560@AB24 -m 9 -t 1000 "
+            "-f /data/dump/dmlayer_rgba_1920_2560.bin\n",
             name);
     fprintf(stderr, "\n Query options:\n\n");
-    fprintf(stderr, "\t-i\t<crop_w>x<crop_h>+<x>+<y>:<stride_w>x<stride_h>@"
-                    "<format>[#afbc]\n");
-    fprintf(stderr, "\t-m\t[+mode=1]\n");
+    fprintf(stderr, "\t-i\t<stride_w>x<stride_h>+<crop_left>,<crop_top>,<crop_width>,<crop_h>"
+                    "[@<format>][#afbc]\n");
+    fprintf(stderr, "\t-m\t<refresh mode(0~%d)>\n", EPD_AUTO_DU4);
+    fprintf(stderr, "\t-t\t<run_time_interval> default time_interval=1000(ms)\n");
     fprintf(stderr, "\t-f\t<input_image_path>\n");
-    fprintf(stderr, "\t-c\t<run_cnt> default cnt=1\n");
     fprintf(stderr, "\t-H\thelp\n");
     exit(0);
 }
@@ -71,11 +71,13 @@ struct image_arg
     bool afbc;
     bool has_path = false;
     char image_path[80];
+    int size; /* size of one image in multiframe image file */
+    int total_size; /* total size of multiframe image file */
 };
 struct mode_arg
 {
     EBookMode ebook_mode;
-    int run_cnt;
+    int run_time_interval;
 };
 
 struct util_format_info
@@ -140,10 +142,10 @@ static const struct util_format_info format_info[] = {
     {DRM_FORMAT_RGBX1010102, "RX30"},
     {DRM_FORMAT_BGRA1010102, "BA30"},
     {DRM_FORMAT_BGRX1010102, "BX30"},
- // { DRM_FORMAT_XRGB16161616F, "XR4H"},
-  // { DRM_FORMAT_XBGR16161616F, "XB4H"},
-  // { DRM_FORMAT_ARGB16161616F, "AR4H"},
-  // { DRM_FORMAT_ABGR16161616F, "AB4H"},
+//  { DRM_FORMAT_XRGB16161616F, "XR4H"},
+//  { DRM_FORMAT_XBGR16161616F, "XB4H"},
+//  { DRM_FORMAT_ARGB16161616F, "AR4H"},
+//  { DRM_FORMAT_ABGR16161616F, "AB4H"},
 };
 
 uint32_t util_format_fourcc(const char *name)
@@ -156,32 +158,31 @@ uint32_t util_format_fourcc(const char *name)
     return 0;
 }
 
-int parse_input_image_info(struct image_arg *pipe, const char *arg)
+int parse_input_image_info(struct image_arg *pipe, const char *arg, bool *input_is_c8)
 {
     /* Parse the input image info. */
     char *end;
-    pipe->crop_w = strtoul(arg, &end, 10);
+    pipe->stride_w = strtoul(arg, &end, 10);
     if (*end != 'x') return -EINVAL;
 
     arg          = end + 1;
-    pipe->crop_h = strtoul(arg, &end, 10);
+    pipe->stride_h = strtoul(arg, &end, 10);
     if (*end != '+') return -EINVAL;
 
     arg     = end + 1;
     pipe->x = strtoul(arg, &end, 10);
-    if (*end != '+') return -EINVAL;
+    if (*end != ',') return -EINVAL;
 
     arg     = end + 1;
     pipe->y = strtoul(arg, &end, 10);
-    if (*end != ':') return -EINVAL;
+    if (*end != ',') return -EINVAL;
 
     arg            = end + 1;
-    pipe->stride_w = strtoul(arg, &end, 10);
-    if (*end != 'x') return -EINVAL;
+    pipe->crop_w = strtoul(arg, &end, 10);
+    if (*end != ',') return -EINVAL;
 
     arg            = end + 1;
-    pipe->stride_h = strtoul(arg, &end, 10);
-    if (*end != '@') return -EINVAL;
+    pipe->crop_h = strtoul(arg, &end, 10);
 
     if (*end == '@')
     {
@@ -198,6 +199,9 @@ int parse_input_image_info(struct image_arg *pipe, const char *arg)
     {
         fprintf(stderr, "unknown format %s\n", pipe->format_str);
         return -EINVAL;
+    } else if (pipe->fourcc_format == DRM_FORMAT_C8) {
+        *input_is_c8 = true;
+        pipe->fourcc_format = DRM_FORMAT_NV12;
     }
 
     arg = end + 5;
@@ -223,45 +227,39 @@ int parse_input_image_path(struct image_arg *pipe, const char *arg)
         return -EINVAL;
     }
     strncpy(pipe->image_path, arg, strlen(arg));
-    pipe->has_path = true;
     return 0;
 }
 
 int parse_ebook_mode(struct mode_arg *pipe, const char *arg)
 {
-    char *end;
+    int mode = atoi(arg);
 
-    if (*arg != '+') return -EINVAL;
-
-    arg++;
-
-    if (*arg == 'm')
+    if (mode < 0 || mode > EPD_AUTO_DU4)
     {
-        if (!strncmp(arg, "mode=", 5))
-        {
-            arg              = arg + 5;
-            pipe->ebook_mode = static_cast<EBookMode>(strtoul(arg, &end, 10));
-        }
+        fprintf(stderr, "mode is invalid, mode=%d\n", mode);
+        return -EINVAL;
     }
+
+    pipe->ebook_mode = static_cast<EBookMode>(mode);
 
     return 0;
 }
 
 // 解析输入参数
-int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode)
+int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode, bool *input_is_c8)
 {
     int c;
     unsigned int args = 0;
     opterr            = 0;
     bool exit         = false;
-    mode->run_cnt     = 1;
+    mode->run_time_interval = 1000;
     while ((c = getopt(argc, argv, optstr)) != -1)
     {
         args++;
         switch (c)
         {
             case 'i':
-                if (parse_input_image_info(input_image, optarg) < 0)
+                if (parse_input_image_info(input_image, optarg, input_is_c8) < 0)
                 {
                     fprintf(stderr, "parse_input_image_info fail!\n");
                     exit = true;
@@ -281,7 +279,7 @@ int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode)
                     exit = true;
                 }
                 break;
-            case 'c': mode->run_cnt = atoi(optarg); break;
+            case 't': mode->run_time_interval = atoi(optarg); break;
             case 'H': exit = true; break;
             default: exit = true; break;
         }
@@ -289,33 +287,34 @@ int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode)
     if (args == 0 || exit)
     {
         fprintf(stderr,
-                "cmd_parse: crop[%d,%d,%d,%d] image[%d,%d,%s] afbc=%d path=%s "
+                "cmd_parse: image[%d,%d,%s] crop[%d,%d,%d,%d] afbc=%d path=%s "
                 "mode=%d\n",
-                input_image->x, input_image->y, input_image->crop_w,
-                input_image->crop_h, input_image->stride_w,
-                input_image->stride_h, input_image->format_str,
+                input_image->stride_w, input_image->stride_h,
+                input_image->format_str, input_image->x, input_image->y,
+                input_image->crop_w, input_image->crop_h,
                 input_image->afbc, input_image->image_path, mode->ebook_mode);
         usage(argv[0]);
         return -1;
     }
 
     fprintf(stderr,
-            "cmd_parse: crop[%d,%d,%d,%d] image[%d,%d,%s] afbc=%d path=%s "
+            "cmd_parse: image[%d,%d,%s] crop[%d,%d,%d,%d] afbc=%d path=%s "
             "mode=%d \n",
-            input_image->x, input_image->y, input_image->crop_w,
-            input_image->crop_h, input_image->stride_w, input_image->stride_h,
-            input_image->format_str, input_image->afbc, input_image->image_path,
-            mode->ebook_mode);
+            input_image->stride_w, input_image->stride_h,
+            input_image->format_str, input_image->x, input_image->y,
+            input_image->crop_w, input_image->crop_h,
+            input_image->afbc, input_image->image_path, mode->ebook_mode);
     return 0;
 }
 
 int main(int argc, char **argv)
 {
+    bool input_is_c8 = false;
     image_arg input_image;
     mode_arg mode;
     memset(&input_image, 0x00, sizeof(input_image));
     memset(&mode, 0x00, sizeof(mode));
-    if (parse_argv(argc, argv, &input_image, &mode))
+    if (parse_argv(argc, argv, &input_image, &mode, &input_is_c8))
     {
         return -1;
     }
@@ -367,60 +366,72 @@ int main(int argc, char **argv)
         return -1;
     }
 
-    // 4. 从外部获取源图像数据，并安装申请格式打印输出
-    if (input_image.has_path == true)
-    {
-        src_buffer->FillFromFile(input_image.image_path);
-        src_buffer->DumpData();
-    }
+    int offset = 0;
+    int index = 0;
+    input_image.size = src_buffer->GetSize();
+    if (input_is_c8)
+        input_image.size = input_image.size * 2 / 3;
+    input_image.total_size = input_image.size;
+    while (offset < input_image.total_size) {
+        fprintf(stdout, "index: %d, path: %s, total_size = %d, offset = %d\n",
+                (index++), input_image.image_path, input_image.total_size, offset);
+        // 4. 从外部获取源图像数据，并按照申请格式打印输出
+        src_buffer->FillFromFile(input_image.image_path, &input_image.total_size, offset, input_image.size);
+        // src_buffer->DumpData();
 
-    // 5. 设置源图像参数
-    EBookImageInfo src;
-    src.mBufferInfo_.iFd_           = src_buffer->GetFd();
-    src.mBufferInfo_.iWidth_        = src_buffer->GetWidth();
-    src.mBufferInfo_.iHeight_       = src_buffer->GetHeight();
-    src.mBufferInfo_.iFormat_       = src_buffer->GetFourccFormat();
-    src.mBufferInfo_.iStride_       = src_buffer->GetStride();
-    src.mBufferInfo_.iHeightStride_ = src_buffer->GetHeightStride();
-    src.mBufferInfo_.uBufferId_     = src_buffer->GetBufferId();
-    src.mBufferInfo_.iSize_         = src_buffer->GetSize();
+        // 5. 设置源图像参数
+        EBookImageInfo src;
+        src.mBufferInfo_.iFd_           = src_buffer->GetFd();
+        src.mBufferInfo_.iWidth_        = src_buffer->GetWidth();
+        src.mBufferInfo_.iHeight_       = src_buffer->GetHeight();
+        src.mBufferInfo_.iFormat_       = src_buffer->GetFourccFormat();
+        src.mBufferInfo_.iStride_       = src_buffer->GetStride();
+        src.mBufferInfo_.iHeightStride_ = src_buffer->GetHeightStride();
+        src.mBufferInfo_.uBufferId_     = src_buffer->GetBufferId();
+        src.mBufferInfo_.iSize_         = src_buffer->GetSize();
 
-    src.mRefreshInfo_.mRefreshMode_ = mode.ebook_mode;
-    src.mRefreshInfo_.bOnceFullRefresh_ = false;
+        src.mRefreshInfo_.mRefreshMode_ = mode.ebook_mode;
+        src.mRefreshInfo_.bOnceFullRefresh_ = false;
 
-    src.mCrop_.iLeft_               = input_image.x;
-    src.mCrop_.iTop_                = input_image.y;
-    src.mCrop_.iRight_              = input_image.x + input_image.crop_w;
-    src.mCrop_.iBottom_             = input_image.y + input_image.crop_h;
+        src.mCrop_.iLeft_               = input_image.x;
+        src.mCrop_.iTop_                = input_image.y;
+        src.mCrop_.iRight_              = input_image.x + input_image.crop_w;
+        src.mCrop_.iBottom_             = input_image.y + input_image.crop_h;
 
-    if (input_image.afbc)
-    {
-        src.mBufferInfo_.uMask_ = EBookBufferMask::EB_AFBC_FORMATE;
-    }
-
-    // 6. Commit
-    int finish_fence = -1;
-    error            = ebook_api->Commit(&src, &finish_fence);
-    if (error != EBookError::None)
-    {
-        fprintf(stderr, "EBook RunAsync fail\n");
-        return -1;
-    }
-
-    if (finish_fence > 0)
-    {
-        int ret = sync_wait(finish_fence, 1500);
-        if (ret)
+        if (input_image.afbc)
         {
-            fprintf(stderr, "Failed to wait for finish fence %d/%d 1500ms",
-                    finish_fence, ret);
+            src.mBufferInfo_.uMask_ = EBookBufferMask::EB_AFBC_FORMATE;
         }
-        close(finish_fence);
-        finish_fence = -1;
+
+        // 6. Commit
+        int finish_fence = -1;
+        error            = ebook_api->Commit(&src, &finish_fence);
+        if (error != EBookError::None)
+        {
+            fprintf(stderr, "EBook RunAsync fail\n");
+            return -1;
+        }
+
+        // 7. 等待完成
+        if (finish_fence > 0)
+        {
+            int ret = sync_wait(finish_fence, 1500);
+            if (ret)
+            {
+                fprintf(stderr, "Failed to wait for finish fence %d/%d 1500ms",
+                        finish_fence, ret);
+            }
+            close(finish_fence);
+            finish_fence = -1;
+        }
+
+        offset += input_image.size;
+
+        usleep(mode.run_time_interval * 1000);
     }
 
-    usleep(2000 * 1000);
-
+    usleep(1000 * 1000);
+    // 8. 释放内存
     delete src_buffer;
     return 0;
 }
