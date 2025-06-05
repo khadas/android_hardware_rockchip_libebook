@@ -28,11 +28,6 @@ EBookError EBookApi::GetEBookInfo(int *width, int *height, int *width_mm,
     return mEBook_->GetEBookInfo(width, height, width_mm, height_mm);
 }
 
-EBookError EBookApi::SetEBookPowerMode(int power_mode)
-{
-    return mEBook_->SetEBookPowerMode(power_mode);
-}
-
 // Commit
 EBookError EBookApi::Commit(const EBookImageInfo *next_frame, int *out_fence)
 {

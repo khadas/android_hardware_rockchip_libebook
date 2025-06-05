@@ -35,8 +35,7 @@ public:
     EBookVersion mVersion_;
     bool mValid_;
     EBookFrame mFrame_;
-    EBookMode mRefreshMode_;
-    bool bOnceFullRefresh_;
+    EBookRefreshInfo mRefreshInfo_;
     EBookParameter mParam_;
     int mLogLevel_;    /* 调试日志登记 */
     int reverserd[20]; /* 预留标志位 */

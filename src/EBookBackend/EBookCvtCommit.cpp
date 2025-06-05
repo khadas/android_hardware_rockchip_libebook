@@ -19,6 +19,8 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <math.h>
+#include <linux/dma-buf.h>
+#include <linux/dma-heap.h>
 
 #include "EBookBackend/EBookBackend.h"
 #include "EBookBackend/EBookCvtCommit.h"
@@ -59,7 +61,7 @@ EBookCvtCommit::EBookCvtCommit()
 }
 
 EBookCvtCommit::~EBookCvtCommit() {
-	munmap(ebc_buffer_base, EINK_FB_SIZE * 4);
+	munmap(ebc_buffer_base, EBOOK_FB_SIZE * 4);
 	if (ebc_fd > 0) {
 		close(ebc_fd);
 		ebc_fd = -1;
@@ -93,7 +95,7 @@ int EBookCvtCommit::Init(void)
 		return -1;
 	}
 
-	ebc_buffer_base = mmap(0, EINK_FB_SIZE * 4, PROT_READ | PROT_WRITE, MAP_SHARED, ebc_fd, 0);
+	ebc_buffer_base = mmap(0, EBOOK_FB_SIZE * 4, PROT_READ | PROT_WRITE, MAP_SHARED, ebc_fd, 0);
 	if (ebc_buffer_base == MAP_FAILED) {
 		EB_ALOGE("Error mapping the ebc buffer (%s)\n", strerror(errno));
 		close(ebc_fd);
@@ -126,7 +128,7 @@ int EBookCvtCommit::Init(void)
 
 	int output_format = ebc_buf_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12;
 	for (int i = 0; i < MaxRgaBuffers; i ++) {
-		if (AllocRgaBuffer(rgaBuffers[i], RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, output_format)) {
+		if (AllocRgaBuffer(rgaBuffer_infos[i].fb_rga, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, output_format)) {
 			EB_ALOGE("%s: Failed to allocate rga buffer with size %dx%d", __FUNCTION__, ebc_buf_info.width, ebc_buf_info.height);
 			return -1;
 		}
@@ -207,16 +209,6 @@ int EBookCvtCommit::GetEBookInfo(int *width, int *height, int *width_mm, int *he
 	return 0;
 }
 
-int EBookCvtCommit::SetEBookPowerMode(int power_mode)
-{
-	if (power_mode)
-		ioctl(ebc_fd, EBC_SET_FB_UNBLANK, NULL);
-	else
-		ioctl(ebc_fd, EBC_SET_FB_BLANK, NULL);
-
-	return 0;
-}
-
 void EBookCvtCommit::Queue(std::shared_ptr<EBookBackendContext> abCtx)
 {
 	// ATRACE_CALL();
@@ -233,7 +225,8 @@ void EBookCvtCommit::Queue(std::shared_ptr<EBookBackendContext> abCtx)
 				" iFinishFence=%d refreshMode=%d onceFullRefresh=%s",
 				abCtx->iFenceTimeline_, cFenceName_,
 				abCtx->mNext_.mBufferInfo_.uBufferId_, iFinishFence,
-				abCtx->mRefreshMode_, abCtx->bOnceFullRefresh_ ? "true" : "false");
+				abCtx->mRefreshInfo_.mRefreshMode_,
+				abCtx->mRefreshInfo_.bOnceFullRefresh_ ? "true" : "false");
 
 	if (abCtx->mNext_.mAcquireFence_.get() > 0)
 	{
@@ -267,7 +260,8 @@ int EBookCvtCommit::AllocRgaBuffer(std::shared_ptr<EBookBuffer> &dstBuffer, enum
 {
 	std::shared_ptr<EBookBufferQueue> mPtrCacheBQ;
 
-	if (dstBuffer && dstBuffer->GetFourccFormat() == format)
+	if (dstBuffer && dstBuffer->GetFourccFormat() == format &&
+	    dstBuffer->GetWidth() == width && dstBuffer->GetHeight() == height)
 		return 0;
 
 	dstBuffer = NULL;
@@ -391,18 +385,32 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 		dst.color_space_mode = IM_RGB_TO_YUV_BT601_FULL;
 	}
 
-	// Call Im2d 格式转换
-	IM_STATUS im_state =
-		improcess(src, dst, pat, src_rect, dst_rect, pat_rect, 0);
-
-	if (im_state == IM_STATUS_SUCCESS)
+	if (srcBuffer.mAcquireFence_.get() > 0)
 	{
-		EB_ALOGD_IF("call im2d convert %s to %s Success",
-					getDrmFourccString(srcBuffer.mBufferInfo_.iFormat_),
-					getDrmFourccString(dstBuffer->GetFourccFormat()));
-		return 0;
+		int ret = sync_wait(srcBuffer.mAcquireFence_.get(), 1500);
+		if (ret)
+		{
+			EB_ALOGE("Failed to wait for acquire %d/%d 1500ms",
+						srcBuffer.mAcquireFence_.get(), ret);
+			return ret;
+		}
 	}
 
+	IM_STATUS im_state = imcheck(src, dst, src_rect, dst_rect);
+	if (im_state != IM_STATUS_NOERROR)
+		goto ERR_OUT;
+
+	// Call Im2d 格式转换
+	im_state = improcess(src, dst, pat, src_rect, dst_rect, pat_rect, IM_SYNC);
+	if (im_state != IM_STATUS_SUCCESS)
+		goto ERR_OUT;
+
+	EB_ALOGD_IF("call im2d convert %s to %s Success",
+				getDrmFourccString(srcBuffer.mBufferInfo_.iFormat_),
+				getDrmFourccString(dstBuffer->GetFourccFormat()));
+	return 0;
+
+ERR_OUT:
 	EB_ALOGE("call im2d convert %s to %s fail, ret=%d Error=%s",
 				getDrmFourccString(srcBuffer.mBufferInfo_.iFormat_),
 				getDrmFourccString(dstBuffer->GetFourccFormat()), im_state,
@@ -479,7 +487,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		}
 	}
 	if (index < 0) {
-		EB_ALOGD("dump layer type %d not support", type);
+		EB_ALOGD("dump layer type %d not support", value);
 		return -1;
 	}
 
@@ -576,266 +584,6 @@ int EBookCvtCommit::Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer,
 
 	DumpLayer("y8", DUMP_Y8, {.mbuffer = dstBuffer, .width = ebc_buf_info.width,
 		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height}, -1);
-
-	return 0;
-}
-
-int EBookCvtCommit::PostEink(int *buffer, int mode, int dropable)
-{
-	// ATRACE_CALL();
-
-	DumpLayer("y4", DUMP_Y4, {.buffer = buffer, .width = ebc_buf_info.width,
-		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height}, mode);
-
-	commit_buf_info.win_x1 = 0;
-	commit_buf_info.win_x2 = ebc_buf_info.width;
-	commit_buf_info.win_y1 = 0;
-	commit_buf_info.win_y2 = ebc_buf_info.height;
-	commit_buf_info.epd_mode = mode;
-	commit_buf_info.dropable = dropable;
-
-	if (mode == EPD_SUSPEND || mode == EPD_POWER_OFF) {
-		commit_buf_info.epd_mode = EPD_FORCE_FULL;
-		commit_buf_info.dropable = 1;
-	} else if (mode == EPD_FORCE_FULL) {
-		commit_buf_info.dropable = 1;
-	}
-
-	EB_ALOGD_IF("%s, line = %d ,mode = %d, (x1,x2,y1,y2) = (%d,%d,%d,%d) ",
-				__FUNCTION__, __LINE__, mode, commit_buf_info.win_x1, commit_buf_info.win_x2,
-				commit_buf_info.win_y1, commit_buf_info.win_y2);
-
-	if (ioctl(ebc_fd, EBC_SEND_BUFFER, &commit_buf_info) != 0) {
-		EB_ALOGE("EBC_SEND_BUFFER failed\n");
-		return -1;
-	}
-
-	if (ioctl(ebc_fd, EBC_GET_BUFFER, &commit_buf_info) != 0) {
-		EB_ALOGE("EBC_GET_BUFFER failed\n");
-		return -1;
-	}
-
-	unsigned long vaddr_real = intptr_t(ebc_buffer_base);
-	gray16_buffer = (int*)(vaddr_real + commit_buf_info.offset);
-	gray16_fd = commit_buf_info.dma_buf_fd;
-
-	return 0;
-}
-
-static int fullmode_num = 50;
-static int frame_count = -1;
-static int diff_percent = 50;
-
-int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
-{
-	EB_ALOGD_IF("%s", __FUNCTION__);
-	void *fb_vir = rgaBuffer_info.fb_vir;
-	int epd_mode = rgaBuffer_info.mRefreshMode;
-	int fb_fd = rgaBuffer_info.fb_fd;
-
-	void *ptr_c2p_curr_buf_addr = NULL;
-	void *ptr_c2p_next_buf_addr = NULL;
-	c2p_buf_info_t c2p_curr_buf, c2p_next_buf;
-	c2p_curr_buf.cfa_fd = -1;
-	c2p_next_buf.cfa_fd = -1;
-	GetC2pBufUseCfaFd(c2p_curr_buf, gray_cur_fd);
-	GetC2pBufUseCfaFd(c2p_next_buf, gray16_fd);
-
-	rkcfa_para.eAlgoType = RKCFA_TYPE_DEFAULT;  // CFA algorithm type
-	rkcfa_para.eDisplayMode = epd_mode;
-	rkcfa_para.pSrcBuffer = (unsigned char *)fb_vir;
-	rkcfa_para.nSrcBufFd = fb_fd;
-	rkcfa_para.pDstBuffer = (unsigned char *)gray16_buffer;
-	rkcfa_para.nDstBufFd = gray16_fd;
-	rkcfa_para.pPrevBuffer = (unsigned char *)gray_cur_buffer;
-	rkcfa_para.nPrevBufFd = gray_cur_fd;
-	rkcfa_para.pPrevC2pBuffer = (unsigned char *)c2p_curr_buf.buf;
-	rkcfa_para.nPrevC2pBufFd = c2p_curr_buf.fd;
-	rkcfa_para.pCurrC2pBuffer = (unsigned char *)c2p_next_buf.buf;
-	rkcfa_para.nCurrC2pBufFd = c2p_next_buf.fd;
-
-	char value[PROPERTY_VALUE_MAX];
-	property_get("persist.ebook.contgain", value, "64");
-	rkcfa_para.nContrastGain = atoi(value);  // contrast gain,   range: [0, 128], default: 64
-	property_get("persist.ebook.satugain", value, "64");
-	rkcfa_para.nSaturationGain = atoi(value);  // saturation gain, range: [0, 128], default: 64
-	property_get("persist.ebook.lumagain", value, "64");
-	rkcfa_para.nLuminanceGain = atoi(value);  // luminance gain,  range: [0, 128], default: 64
-	property_get("persist.ebook.shargain", value, "32");
-	rkcfa_para.nSharpenGain = atoi(value);  // sharpen gain,  range: [0, 128], default: 32
-
-	property_get("persist.ebook.defalsecolor", value, "0");
-	rkcfa_para.bDeFalseColor4Gray = atoi(value);  // remove falsecolor effect, 0: disable, 1: enable, default: 0
-
-	property_get("persist.ebook.a2modulate", value, "1");
-	rkcfa_para.bA2Modulate = atoi(value); // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
-	if (close_a2comp) {
-		rkcfa_para.nA2CompLevel = 0;
-		close_a2comp = false;
-		EB_ALOGD_IF("%s: close a2 compensation once.", __FUNCTION__);
-	} else {
-		property_get("persist.ebook.a2complevel", value, "64");
-		rkcfa_para.nA2CompLevel = atoi(value);  // A2 compensation level, range: [0, 128], default: 64
-	}
-	property_get("persist.ebook.a2algotype", value, "1");
-	rkcfa_para.nA2AlgoType = atoi(value);  // A2 algorithm type, default: 1
-
-	property_get("persist.ebook.regaltype", value, "0");
-	rkcfa_para.nRegalType = atoi(value); // regal algorithm type
-	property_get("persist.ebook.gray256_enable", value, "0");
-	rkcfa_para.bDither = atoi(value); // do dither on regal or normal
-
-	if (epd_mode == EPD_A2
-		|| epd_mode == EPD_A2_FAST
-		|| epd_mode == EPD_DU
-		|| epd_mode == EPD_AUTO_DU
-		|| epd_mode == EPD_DU4
-		|| epd_mode == EPD_AUTO_DU4) {
-		rkcfa_para.eAlgoType = RKCFA_TYPE_A2;  // CFA algorithm type
-	} else if (((epd_mode == EPD_FULL_GLD16 || epd_mode == EPD_FULL_GLR16
-				|| epd_mode == EPD_PART_GLD16 || epd_mode == EPD_PART_GLR16) && ebc_support_regal)
-		|| ((epd_mode == EPD_PART_GL16 || epd_mode == EPD_PART_GC16) && normal_support_repair && set_normal_repair())
-		|| (epd_mode == EPD_FORCE_FULL && ebc_support_regal && set_force_full_use_regal())) {
-		rkcfa_para.eAlgoType = RKCFA_TYPE_REGAL;  // do regal use rkcfa
-	}
-
-	if (rkcfa_para.eAlgoType == RKCFA_TYPE_A2 || rkcfa_para.bDither) {
-		property_get("persist.ebook.stretchblack", value, "31");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
-		property_get("persist.ebook.stretchwhite", value, "224");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
-	} else {
-		property_get("persist.ebook.stretchblack", value, "0");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 0
-		property_get("persist.ebook.stretchwhite", value, "255");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
-	}
-
-	int ret = rkcfa_proc(rkcfa_ctx, &rkcfa_para);
-	if (ret)
-		EB_ALOGE("%s: rkcfa_proc failed!!!!", __FUNCTION__);
-
-	return 0;
-}
-
-int EBookCvtCommit::ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info)
-{
-	EB_ALOGD_IF("%s", __FUNCTION__);
-	void *fb_vir = rgaBuffer_info.fb_vir;
-	int epd_mode = rgaBuffer_info.mRefreshMode;
-	int fb_fd = rgaBuffer_info.fb_fd;
-
-	void *ptr_c2p_curr_buf_addr = NULL;
-	void *ptr_c2p_next_buf_addr = NULL;
-	c2p_buf_info_t c2p_curr_buf, c2p_next_buf;
-	c2p_curr_buf.cfa_fd = -1;
-	c2p_next_buf.cfa_fd = -1;
-	GetC2pBufUseCfaFd(c2p_curr_buf, gray_cur_fd);
-	GetC2pBufUseCfaFd(c2p_next_buf, gray16_fd);
-
-	rkcfa_para.eAlgoType = RKCFA_TYPE_DEFAULT;  // CFA algorithm type
-	rkcfa_para.eDisplayMode = epd_mode;
-	rkcfa_para.pSrcBuffer = (unsigned char *)fb_vir;
-	rkcfa_para.nSrcBufFd = fb_fd;
-	rkcfa_para.pDstBuffer = (unsigned char *)gray16_buffer;
-	rkcfa_para.nDstBufFd = gray16_fd;
-	rkcfa_para.pPrevBuffer = (unsigned char *)gray_cur_buffer;
-	rkcfa_para.nPrevBufFd = gray_cur_fd;
-	rkcfa_para.pPrevC2pBuffer = (unsigned char *)c2p_curr_buf.buf;
-	rkcfa_para.nPrevC2pBufFd = c2p_curr_buf.fd;
-	rkcfa_para.pCurrC2pBuffer = (unsigned char *)c2p_next_buf.buf;
-	rkcfa_para.nCurrC2pBufFd = c2p_next_buf.fd;
-
-	char value[PROPERTY_VALUE_MAX];
-	property_get("persist.ebook.contgain", value, "64");
-	rkcfa_para.nContrastGain = atoi(value);  // contrast gain,   range: [0, 128], default: 64
-	property_get("persist.ebook.satugain", value, "64");
-	rkcfa_para.nSaturationGain = atoi(value);  // saturation gain, range: [0, 128], default: 64
-	property_get("persist.ebook.lumagain", value, "64");
-	rkcfa_para.nLuminanceGain = atoi(value);  // luminance gain,  range: [0, 128], default: 64
-	property_get("persist.ebook.shargain", value, "32");
-	rkcfa_para.nSharpenGain = atoi(value);  // sharpen gain,  range: [0, 128], default: 32
-
-	property_get("persist.ebook.contequal", value, "0");
-	rkcfa_para.bContrastEqual = atoi(value);  // contrast equal dis/enable, range: [0, 1], default: 0
-
-	property_get("persist.ebook.a2modulate", value, "1");
-	rkcfa_para.bA2Modulate = atoi(value); // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
-	if (close_a2comp) {
-		rkcfa_para.nA2CompLevel = 0;
-		close_a2comp = false;
-		EB_ALOGD_IF("%s: close a2 compensation once.", __FUNCTION__);
-	} else {
-		property_get("persist.ebook.a2complevel", value, "64");
-		rkcfa_para.nA2CompLevel = atoi(value);  // A2 compensation level, range: [0, 128], default: 64
-	}
-	property_get("persist.ebook.a2algotype", value, "1");
-	rkcfa_para.nA2AlgoType = atoi(value);  // A2 algorithm type, default: 1
-
-	property_get("persist.ebook.regaltype", value, "0");
-	rkcfa_para.nRegalType = atoi(value); // regal algorithm type
-	property_get("persist.ebook.gray256_enable", value, "0");
-	rkcfa_para.bDither = atoi(value); // do dither on regal or normal
-
-	property_get("persist.ebook.normal_support_regal", value, "1");
-	int normal_support_regal = atoi(value);
-
-	if (epd_mode == EPD_A2
-		|| epd_mode == EPD_A2_FAST
-		|| epd_mode == EPD_DU
-		|| epd_mode == EPD_AUTO_DU
-		|| epd_mode == EPD_DU4
-		|| epd_mode == EPD_AUTO_DU4) {
-		rkcfa_para.eAlgoType = RKCFA_TYPE_A2;  // CFA algorithm type
-	} else if (((epd_mode == EPD_FULL_GLD16 || epd_mode == EPD_FULL_GLR16
-				|| epd_mode == EPD_PART_GLD16 || epd_mode == EPD_PART_GLR16) && ebc_support_regal)
-		|| ((epd_mode == EPD_PART_GL16 || epd_mode == EPD_PART_GC16) && normal_support_repair && set_normal_repair())
-		|| (epd_mode == EPD_FORCE_FULL && ebc_support_regal && set_force_full_use_regal())) {
-		rkcfa_para.eAlgoType = RKCFA_TYPE_REGAL;  // do regal use rkcfa
-	}
-
-	if (rkcfa_para.eAlgoType == RKCFA_TYPE_A2 || rkcfa_para.bDither) {
-		property_get("persist.ebook.stretchblack", value, "31");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
-		property_get("persist.ebook.stretchwhite", value, "224");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
-	} else {
-		property_get("persist.ebook.stretchblack", value, "0");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 0
-		property_get("persist.ebook.stretchwhite", value, "255");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
-	}
-
-	int ret = rkcfa_proc(rkcfa_ctx, &rkcfa_para);
-	if (ret)
-		EB_ALOGE("%s: rkcfa_proc failed!!!!", __FUNCTION__);
-
-	return 0;
-}
-
-int EBookCvtCommit::EinkCommit(int epd_mode, int drop_prev, int dropable)
-{
-	if (drop_prev) {
-		if (ioctl(ebc_fd, EBC_DROP_PREV_BUFFER, NULL)) {
-			EB_ALOGD_IF("normal: drop prev kernel dsp buf failed\n");
-			gray_pre_buffer = gray_cur_buffer;
-			gray_pre_fd = gray_cur_fd;
-			gray_cur_buffer = gray16_buffer;
-			gray_cur_fd = gray16_fd;
-		} else {
-			EB_ALOGD_IF("normal: drop prev kernel dsp buf ok\n");
-			gray_cur_buffer = gray16_buffer;
-			gray_cur_fd = gray16_fd;
-			reduce_fullmode_num();
-		}
-	} else {
-		gray_pre_buffer = gray_cur_buffer;
-		gray_pre_fd = gray_cur_fd;
-		gray_cur_buffer = gray16_buffer;
-		gray_cur_fd = gray16_fd;
-	}
-
-	PostEink(gray16_buffer, epd_mode, dropable);
 
 	return 0;
 }
@@ -980,7 +728,7 @@ int EBookCvtCommit::set_force_full_use_regal(void)
 int EBookCvtCommit::set_normal_repair(void)
 {
 	char value[PROPERTY_VALUE_MAX];
-	property_get("persist.ebook.normal_repair_en", value, "0");
+	property_get("persist.ebook.normal_repair_en", value, "1");
 	int temp = atoi(value);
 	if (temp != normal_repair_en) {
 		ioctl(ebc_fd, EBC_ENABLE_NORMAL_REPAIR, &temp);
@@ -1000,7 +748,110 @@ int EBookCvtCommit::update_waiting_time(void)
 	if (temp != waiting_time)
 		waiting_time = temp;
 
+	return temp;
+}
+
+int EBookCvtCommit::update_auto_clear_a2comp(void)
+{
+	char value[PROPERTY_VALUE_MAX];
+	property_get("persist.ebook.auto_clear_a2comp", value, "1");
+	int temp;
+
+	temp = atoi(value);
+	if (temp != auto_clear_a2comp)
+		auto_clear_a2comp = temp;
+
+	return temp;
+}
+
+int EBookCvtCommit::set_ebook_power_mode(int power_mode)
+{
+	if (power_mode) {
+		ioctl(ebc_fd, EBC_SET_FB_UNBLANK, NULL);
+		ebook_is_suspend = false;
+	} else {
+		ioctl(ebc_fd, EBC_SET_FB_BLANK, NULL);
+		ebook_is_suspend = true;
+	}
+
 	return 0;
+}
+
+bool EBookCvtCommit::is_non_droppable_frame(EBookRefreshInfo &ebook_refresh_info) {
+	if (ebook_refresh_info.mRefreshMode_ == EPD_FORCE_FULL ||
+	    ebook_refresh_info.bOnceFullRefresh_ ||
+	    ebook_refresh_info.bIsSuspend_ ||
+	    ebook_refresh_info.bIsResume_ ||
+	    ebook_refresh_info.bIsPowerOff_ ||
+	    ebook_refresh_info.bIsPowerOn_)
+		return true;
+	else
+		return false;
+}
+
+bool EBookCvtCommit::is_fast_refresh_mode(enum EBookMode mode) {
+	if (mode == EPD_A2 || mode == EPD_A2_FAST || mode == EPD_DU || mode == EPD_DU4)
+		return true;
+	else
+		return false;
+}
+
+void EBookCvtCommit::EBookDropPrevBuffer(void) {
+	if (ioctl(ebc_fd, EBC_DROP_PREV_BUFFER, NULL)) {
+		EB_ALOGD_IF("regal: drop prev kernel dsp buf failed\n");
+	} else {
+		EB_ALOGD_IF("regal: drop prev kernel dsp buf ok\n");
+		gray_cur_buffer = gray_pre_buffer;
+		gray_cur_fd = gray_pre_fd;
+		reduce_fullmode_num();
+	}
+}
+
+int EBookCvtCommit::CreateC2pBuf(c2p_buf_info_t &c2p_buf, int cfa_fd)
+{
+	std::shared_ptr<EBookBuffer> c2p_rga_buf;
+	void *buf_vir = NULL;
+	int width = ebc_buf_info.width, height = ebc_buf_info.height;
+	int ret;
+
+	if (AllocRgaBuffer(c2p_rga_buf, RGA_BUFFER_C2P_CACHE, width, height, DRM_FORMAT_NV12)) {
+		EB_ALOGE("%s: Failed to allocate c2p buffer with size %dx%d", __FUNCTION__, width, height);
+		return -1;
+	}
+
+	ret = c2p_rga_buf->Lock(&buf_vir);
+	if (ret || buf_vir == NULL) {
+		EB_ALOGE("%s: Failed to lock fb buffer, fb_vir =%p, ret=%d", __FUNCTION__, buf_vir, ret);
+		c2p_rga_buf = NULL;
+		return ret;
+	}
+
+	c2p_buf.cfa_fd = cfa_fd;
+	c2p_buf.fb_rga = c2p_rga_buf;
+	c2p_buf.fd = c2p_rga_buf->GetFd();
+	c2p_buf.buf = buf_vir;
+
+	c2p_buf_infos.push_back(c2p_buf);
+
+	EB_ALOGD("%s: Create c2p buffer cache fd=%d(match cfa_fd=%d)", __FUNCTION__, c2p_buf.fd, c2p_buf.cfa_fd);
+
+	return 0;
+}
+
+int EBookCvtCommit::GetC2pBufUseCfaFd(c2p_buf_info_t &c2p_buf, int cfa_fd)
+{
+	int ret = 0;
+
+	for (auto c2p_buf_temp : c2p_buf_infos) {
+		if (c2p_buf_temp.cfa_fd == cfa_fd)
+			c2p_buf = c2p_buf_temp;
+	}
+
+	if (c2p_buf.cfa_fd == -1) {
+		ret = CreateC2pBuf(c2p_buf, cfa_fd);
+	}
+
+	return ret;
 }
 
 static int  check_diff_percent(uint64_t *new_buffer, uint64_t *old_buffer, int percent, int check_size)
@@ -1032,232 +883,48 @@ static int isTransitionRendering(void)
 	return atoi(value);
 }
 
-int EBookCvtCommit::CreateC2pBuf(c2p_buf_info_t &c2p_buf, int cfa_fd)
+/* sync start before CPU access (device_to_cpu) */
+static void rgabuf_sync_start(int fd)
 {
-	std::shared_ptr<EBookBuffer> c2p_rga_buf;
-	void *buf_vir = NULL;
-	int width = ebc_buf_info.width, height = ebc_buf_info.height;
 	int ret;
+	struct dma_buf_sync sync = { 0 };
 
-	if (AllocRgaBuffer(c2p_rga_buf, RGA_BUFFER_C2P_CACHE, width, height, DRM_FORMAT_NV12)) {
-		EB_ALOGE("%s: Failed to allocate c2p buffer with size %dx%d", __FUNCTION__, width, height);
-		return -1;
-	}
-
-	ret = c2p_rga_buf->Lock(&buf_vir);
-	if (ret || buf_vir == NULL) {
-		EB_ALOGE("%s: Failed to lock fb buffer, fb_vir =%p, ret=%d", __FUNCTION__, buf_vir, ret);
-		c2p_rga_buf = NULL;
-		return ret;
-	}
-
-	c2p_buf.fd = c2p_rga_buf->GetFd();
-	c2p_buf.buf = buf_vir;
-	c2p_buf.cfa_fd = cfa_fd;
-
-	c2p_bufs.push_back(c2p_rga_buf);
-	c2p_buf_infos.push_back(c2p_buf);
-
-	EB_ALOGD("%s: Create c2p buffer cache fd=%d(match cfa_fd=%d)", __FUNCTION__, c2p_buf.fd, c2p_buf.cfa_fd);
-
-	return 0;
+	sync.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW;
+	ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+	if (ret)
+		EB_ALOGE("sync start for fd-buffer(%d) failed! %s\n", fd, strerror(errno));
 }
 
-int EBookCvtCommit::GetC2pBufUseCfaFd(c2p_buf_info_t &c2p_buf, int cfa_fd)
+/* sync end after CPU access (cpu_to_device) */
+static void rgabuf_sync_end(int fd)
 {
-	int ret = 0;
+	int ret;
+	struct dma_buf_sync sync = { 0 };
 
-	for (auto c2p_buf_temp : c2p_buf_infos) {
-		if (c2p_buf_temp.cfa_fd == cfa_fd)
-			c2p_buf = c2p_buf_temp;
-	}
-
-	if (c2p_buf.cfa_fd == -1) {
-		ret = CreateC2pBuf(c2p_buf, cfa_fd);
-	}
-
-	return ret;
-}
-
-int EBookCvtCommit::SetColorEinkMode(struct rgaBuffer_info_t &rgaBuffer_info)
-{
-	// ATRACE_CALL();
-
-	if (!rgaBuffer_info.fb_fd) {
-		EB_ALOGE("%s,line=%d fb_fd isn't valid\n", __FUNCTION__, __LINE__);
-		return -1;
-	}
-
-	switch (rgaBuffer_info.mRefreshMode) {
-		case EPD_FULL_GLD16:
-		case EPD_FULL_GLR16:
-		case EPD_PART_GC16:
-		case EPD_PART_GL16:
-		case EPD_PART_GLD16:
-		case EPD_PART_GLR16:
-			if (ioctl(ebc_fd, EBC_DROP_PREV_BUFFER, NULL)) {
-				EB_ALOGD_IF("regal: drop prev kernel dsp buf failed\n");
-			} else {
-				EB_ALOGD_IF("regal: drop prev kernel dsp buf ok\n");
-				gray_cur_buffer = gray_pre_buffer;
-				gray_cur_fd = gray_pre_fd;
-				reduce_fullmode_num();
-			}
-			update_diff_percent();
-			ConvertToY8Color(rgaBuffer_info);
-			EinkCommit(rgaBuffer_info.mRefreshMode, 0, 0);
-			break;
-		case EPD_A2:
-		case EPD_A2_FAST:
-		case EPD_DU:
-		case EPD_DU4:
-			if (gLastEpdMode == EPD_A2
-				|| gLastEpdMode == EPD_A2_FAST
-				|| gLastEpdMode == EPD_DU
-				|| gLastEpdMode == EPD_DU4) {
-				ConvertToY8Color(rgaBuffer_info);
-				EinkCommit(rgaBuffer_info.mRefreshMode, 1, 0);
-			} else {
-				close_a2comp = true;
-				ConvertToY8Color(rgaBuffer_info);
-				EinkCommit(EPD_PART_GLR16, 1, 1);
-			}
-			break;
-		case EPD_FORCE_FULL:
-			char value[PROPERTY_VALUE_MAX];
-			if (rgaBuffer_info.mExpectedMode == EPD_A2
-				|| rgaBuffer_info.mExpectedMode == EPD_A2_FAST
-				|| rgaBuffer_info.mExpectedMode == EPD_DU
-				|| rgaBuffer_info.mExpectedMode == EPD_DU4) {
-				rgaBuffer_info.mRefreshMode = rgaBuffer_info.mExpectedMode;
-				close_a2comp = true;
-				ConvertToY8Color(rgaBuffer_info);
-				rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-				EinkCommit(rgaBuffer_info.mRefreshMode, 1, 1);
-				update_diff_percent();
-				gLastEpdMode = rgaBuffer_info.mExpectedMode;
-				return 0;
-			} else if (set_force_full_use_regal()){
-				ConvertToY8Color(rgaBuffer_info);
-				EinkCommit(rgaBuffer_info.mRefreshMode, 0, 0);
-				break;
-			}
-			[[fallthrough]];
-		default:
-			ConvertToY8Color(rgaBuffer_info);
-			EinkCommit(rgaBuffer_info.mRefreshMode, 1, 0);
-			break;
-	}
-
-	gLastEpdMode = rgaBuffer_info.mRefreshMode;
-	update_diff_percent();
-
-	return 0;
-}
-
-int EBookCvtCommit::SetEinkMode(struct rgaBuffer_info_t &rgaBuffer_info)
-{
-	// ATRACE_CALL();
-
-	if (!rgaBuffer_info.fb_fd) {
-		EB_ALOGE("%s,line=%d fb_fd isn't valid\n", __FUNCTION__, __LINE__);
-		return -1;
-	}
-
-	switch (rgaBuffer_info.mRefreshMode) {
-		case EPD_FULL_GLD16:
-		case EPD_FULL_GLR16:
-		case EPD_PART_GC16:
-		case EPD_PART_GL16:
-		case EPD_PART_GLD16:
-		case EPD_PART_GLR16:
-			if (ioctl(ebc_fd, EBC_DROP_PREV_BUFFER, NULL)) {
-				EB_ALOGD_IF("regal: drop prev kernel dsp buf failed\n");
-			} else {
-				EB_ALOGD_IF("regal: drop prev kernel dsp buf ok\n");
-				gray_cur_buffer = gray_pre_buffer;
-				gray_cur_fd = gray_pre_fd;
-				reduce_fullmode_num();
-			}
-			update_diff_percent();
-			ConvertToY8Dither(rgaBuffer_info);
-			EinkCommit(rgaBuffer_info.mRefreshMode, 0, 0);
-			break;
-		case EPD_A2:
-		case EPD_A2_FAST:
-		case EPD_DU:
-		case EPD_DU4:
-			if (gLastEpdMode == EPD_A2
-				|| gLastEpdMode == EPD_A2_FAST
-				|| gLastEpdMode == EPD_DU
-				|| gLastEpdMode == EPD_DU4) {
-				ConvertToY8Dither(rgaBuffer_info);
-				EinkCommit(rgaBuffer_info.mRefreshMode, 1, 0);
-			} else {
-				close_a2comp = true;
-				ConvertToY8Dither(rgaBuffer_info);
-				EinkCommit(EPD_PART_GLR16, 1, 1);
-			}
-			break;
-		case EPD_FORCE_FULL:
-			char value[PROPERTY_VALUE_MAX];
-			if (rgaBuffer_info.mExpectedMode == EPD_A2
-				|| rgaBuffer_info.mExpectedMode == EPD_A2_FAST
-				|| rgaBuffer_info.mExpectedMode == EPD_DU
-				|| rgaBuffer_info.mExpectedMode == EPD_DU4) {
-				rgaBuffer_info.mRefreshMode = rgaBuffer_info.mExpectedMode;
-				close_a2comp = true;
-				ConvertToY8Dither(rgaBuffer_info);
-				rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-				EinkCommit(rgaBuffer_info.mRefreshMode, 1, 1);
-				update_diff_percent();
-				gLastEpdMode = rgaBuffer_info.mExpectedMode;
-				return 0;
-			} else if (set_force_full_use_regal()){
-				ConvertToY8Dither(rgaBuffer_info);
-				EinkCommit(rgaBuffer_info.mRefreshMode, 0, 0);
-				break;
-			}
-			[[fallthrough]];
-		default:
-			ConvertToY8Dither(rgaBuffer_info);
-			EinkCommit(rgaBuffer_info.mRefreshMode, 1, 0);
-			break;
-	}
-
-	gLastEpdMode = rgaBuffer_info.mRefreshMode;
-	update_diff_percent();
-
-	return 0;
+	sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW;
+	ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+	if (ret)
+		EB_ALOGE("sync end for fd-buffer(%d) failed! %s\n",  fd, strerror(errno));
 }
 
 void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 {
-	Lock();
 	char value[PROPERTY_VALUE_MAX];
+	int ret;
 
-	int ret = pthread_mutex_lock(&eink_lock_);
-	if (ret) {
-		EB_ALOGE("Failed to acquire refresh lock %d", ret);
-	}
+	Lock();
 
 	const EBookImageInfo &srcBuffer = abCtx->mNext_;
-	struct rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
+	rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
 	rgaBuffer_info.index = rgaBuffer_index;
-	std::shared_ptr<EBookBuffer> rga_buffer = rgaBuffers[rgaBuffer_info.index];
 
 	if (rgaBuffer_info.state == RGA_BUFFER_PENDING) {
-		// 确保全刷不被丢掉
-		if (rgaBuffer_info.mExpectedMode != EPD_FORCE_FULL &&
-			rgaBuffer_info.mExpectedMode != EPD_POWER_OFF &&
-			rgaBuffer_info.mExpectedMode != EPD_SUSPEND &&
-			rgaBuffer_info.bOnceFullRefresh == false)
-			rgaBuffer_info.mExpectedMode = abCtx->mRefreshMode_;
-			rgaBuffer_info.bOnceFullRefresh = abCtx->bOnceFullRefresh_;
+		if (!is_non_droppable_frame(rgaBuffer_info.mRefreshInfo)) {
+			rgaBuffer_info.mRefreshInfo = abCtx->mRefreshInfo_;
+		}
 		rgaBuffer_info.state = RGA_BUFFER_IDLE;
 	} else { // rgaBuffer_info.state == RGA_BUFFER_IDLE
-		rgaBuffer_info.mExpectedMode = abCtx->mRefreshMode_;
-		rgaBuffer_info.bOnceFullRefresh = abCtx->bOnceFullRefresh_;
+		rgaBuffer_info.mRefreshInfo = abCtx->mRefreshInfo_;
 	}
 
 	DumpLayer("abgr", DUMP_RGBA, {.fd = srcBuffer.mBufferInfo_.iFd_, .width = ebc_buf_info.width,
@@ -1274,99 +941,134 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 	}
 
 	if (!rgaBuffer_info.panel_color) { // convert from ABGR8888 to NV12
-		ret = Abgr8888ToNv12ByRga(rga_buffer, srcBuffer);
+		ret = Abgr8888ToNv12ByRga(rgaBuffer_info.fb_rga, srcBuffer);
 		if (ret) {
 			EB_ALOGE("%s: Failed to prepare rga buffer for RGA rotate %d", __FUNCTION__, ret);
 			goto out;
 		}
 	} else { // copy ABGR8888
-		ret = Abgr8888CopyByRga(rga_buffer, srcBuffer);
+		ret = Abgr8888CopyByRga(rgaBuffer_info.fb_rga, srcBuffer);
 		if (ret) {
 			EB_ALOGE("%s: Failed to prepare rga buffer for RGA rotate %d", __FUNCTION__, ret);
 			goto out;
 		}
 	}
 
-	rgaBuffers[rgaBuffer_info.index] = rga_buffer;
 	rgaBuffer_info.state = RGA_BUFFER_PENDING;
 
 out:
-	ret = pthread_mutex_unlock(&eink_lock_);
-	if (ret)
-		EB_ALOGE("Failed to release refresh lock %d", ret);
-
 	Signal();
 	Unlock();
 }
 
 void EBookCvtCommit::FetchAndProcessBuffer(void)
 {
+	static bool drop_due_to_new_frame = false;
+	static EBookRefreshInfo lastRefreshInfo;
 	static EBookMode last_mode = EPD_NULL;
 	static bool last_once_full_refresh = false;
-	Lock();
-
 	int ret;
+	int check_size = 0;
+	int diff = 1;
 	int wait_ret = 0;
+
+	Lock();
 
 	if (rgaBuffer_infos[rgaBuffer_index].state != RGA_BUFFER_PENDING) {
 		// 若上一帧为A2/DU, 且不是补刷帧, 则补刷一帧清历史帧纹理残留
-		if ((rgaBuffer_infos[1 - rgaBuffer_index].mRefreshMode == EPD_A2 ||
-		     rgaBuffer_infos[1 - rgaBuffer_index].mRefreshMode == EPD_A2_FAST ||
-		     rgaBuffer_infos[1 - rgaBuffer_index].mRefreshMode == EPD_DU) &&
-		    !refresh_last_frame) {
+		if (is_fast_refresh_mode(rgaBuffer_infos[1 - rgaBuffer_index].mRefreshMode) &&
+		    !clear_a2comp && update_auto_clear_a2comp()) {
+			first_fetch_buffer = false;
 			wait_ret = 0;
 		} else {
 			wait_ret = WaitForSignalOrExitLocked();
+			first_fetch_buffer = true;
+			if (wait_ret) {
+				Unlock();
+				return;
+			}
 		}
-	}
-
-	ret = pthread_mutex_lock(&eink_lock_);
-	if (ret) {
-		EB_ALOGE("Failed to acquire refresh lock %d", ret);
+	} else {
+		first_fetch_buffer = false;
 	}
 
 	// 若当前缓冲区没有等待显示内容，则继续显示上一个缓冲区的内容
 	if (rgaBuffer_infos[rgaBuffer_index].state != RGA_BUFFER_PENDING &&
 	    rgaBuffer_infos[1 - rgaBuffer_index].state == RGA_BUFFER_IDLE) {
 		rgaBuffer_index = 1 - rgaBuffer_index;
-		refresh_last_frame = true;
+		clear_a2comp = true;
 	} else {
-		refresh_last_frame = false;
-	}
-	struct rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
-	if (last_mode == EPD_FORCE_FULL || last_mode == EPD_SUSPEND || last_mode == EPD_POWER_OFF || last_once_full_refresh) {
-		rgaBuffer_infos[rgaBuffer_index].mExpectedMode = last_mode;
-		rgaBuffer_infos[rgaBuffer_index].bOnceFullRefresh = last_once_full_refresh;
+		clear_a2comp = false;
 	}
 
+	// 取帧
+	rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
+	rgaBuffer_info_t &last_rgaBuffer_info = rgaBuffer_infos[1 - rgaBuffer_info.index];
 	rgaBuffer_info.state = RGA_BUFFER_DISPLAYING;
 	rgaBuffer_index = 1 - rgaBuffer_index;
 
-	ret = pthread_mutex_unlock(&eink_lock_);
-	if (ret)
-		EB_ALOGE("Failed to release refresh lock %d", ret);
+	rgaBuffer_info.UnLock();
+	if (rgaBuffer_info.Lock()) {
+		Unlock();
+		goto OUT;
+	}
+	if (clear_a2comp)
+		rgaBuffer_info.bClearA2comp = true;
+	else
+		rgaBuffer_info.bClearA2comp = false;
+	rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_DEFAULT;
+	rgaBuffer_info.drop_prev = 1;
+	rgaBuffer_info.dropable = 1;
 
-	if (wait_ret) {
+	// 若当前帧与上一帧相同，且不是不可丢帧，且不是帧等待的新帧，且不是A2补偿帧，则跳过当前帧
+	if (rgaBuffer_info.panel_color)
+		check_size = ebc_buf_info.width * ebc_buf_info.height * 4;
+	else
+		check_size = ebc_buf_info.width * ebc_buf_info.height;
+	if (rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL)
+		diff = check_diff_percent((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, 0, check_size);
+	if (!diff && !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo) &&
+	    !drop_due_to_new_frame && !rgaBuffer_info.bClearA2comp) {
+		EB_ALOGD_IF("same frame, drop this frame");
 		Unlock();
 		goto OUT;
 	}
 
-	update_waiting_time();
-	if (waiting_time > 0) {
-		//wait for new frame
-		wait_ret = WaitForSignalOrExitLocked(waiting_time * 1000000);
+	// 第一帧进行帧等待, 若等待时间内有新帧，则跳过当前帧
+	if (drop_due_to_new_frame && is_non_droppable_frame(lastRefreshInfo)) {
+		rgaBuffer_info.mRefreshInfo = lastRefreshInfo;
+	} else {
+		if (update_waiting_time() > 0 && first_fetch_buffer) {
+			//wait for new frame
+			wait_ret = WaitForSignalOrExitLocked(waiting_time * 1000000);
+			if (wait_ret != -ETIMEDOUT)  {
+				lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
+				drop_due_to_new_frame = true;
+				EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+				Unlock();
+				goto OUT;
+			}
+		}
 	}
+	drop_due_to_new_frame = false;
 
 	Unlock();
 
-	if (waiting_time <= 0 || wait_ret == -ETIMEDOUT) {
-		ProcessBuffer(rgaBuffer_info);
-		last_mode = EPD_NULL;
-		last_once_full_refresh = false;
-	} else {
-		last_mode = rgaBuffer_infos[1 - rgaBuffer_index].mExpectedMode;
-		last_once_full_refresh = rgaBuffer_infos[1 - rgaBuffer_index].bOnceFullRefresh;
-		EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+	// 处理和送帧，此处往后不丢帧
+	ret = SetEbookMode(rgaBuffer_info);
+	if (ret) {
+		EB_ALOGE("%s: SetEbookMode failed, ret=%d", __FUNCTION__, ret);
+		goto OUT;
+	}
+	ret = ConvertToY8ByRkcfa(rgaBuffer_info);
+	if (ret) {
+		EB_ALOGE("%s: ConvertToY8ByRkcfa failed, ret=%d", __FUNCTION__, ret);
+		goto OUT;
+	}
+	ret = EbcCommt(rgaBuffer_info);
+	if (ret) {
+		EB_ALOGE("%s: EbcCommt failed, ret=%d", __FUNCTION__, ret);
+		goto OUT;
 	}
 
 OUT:
@@ -1374,78 +1076,229 @@ OUT:
 		rgaBuffer_info.state = RGA_BUFFER_IDLE;
 }
 
-int EBookCvtCommit::ProcessBuffer(struct rgaBuffer_info_t &rgaBuffer_info)
+int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 {
-	std::shared_ptr<EBookBuffer> rgaBuffer = rgaBuffers[rgaBuffer_info.index];
+	// ATRACE_CALL();
 
-	rgaBuffer_info.fb_fd = rgaBuffer->GetFd();
-	int ret = rgaBuffer->Lock(&rgaBuffer_info.fb_vir);
-	if (ret || rgaBuffer_info.fb_vir == NULL) {
-		EB_ALOGE("%s: Failed to lock fb buffer, fb_vir =%p, ret=%d", __FUNCTION__, rgaBuffer_info.fb_vir, ret);
-		return ret;
-	}
-
-	if (rgaBuffer_info.bOnceFullRefresh)
+	if (rgaBuffer_info.mRefreshInfo.bIsPowerOn_) {
+		rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
+	} else if (rgaBuffer_info.mRefreshInfo.bIsPowerOff_) {
+		rgaBuffer_info.mRefreshMode = EPD_POWER_OFF;
+	} else if (rgaBuffer_info.mRefreshInfo.bIsResume_) {
+		rgaBuffer_info.mRefreshMode = EPD_RESUME;
+		set_ebook_power_mode(1);
+	} else if (rgaBuffer_info.mRefreshInfo.bIsSuspend_) {
+		rgaBuffer_info.mRefreshMode = EPD_SUSPEND;
+		set_ebook_power_mode(0);
+	} else if (ebook_is_suspend) {
+		rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
+	} else if (rgaBuffer_info.mRefreshInfo.bOnceFullRefresh_ || update_bw_repair() ||
+		   isTransitionRendering() || update_fullmode_num())
 		rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
 	else
-		rgaBuffer_info.mRefreshMode = rgaBuffer_info.mExpectedMode;
+		rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
 
-	if (update_bw_repair())
-		rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-
-	if (isTransitionRendering()) {
-		struct rgaBuffer_info_t &last_rgaBuffer_info = rgaBuffer_infos[1 - rgaBuffer_info.index];
-		if (rgaBuffer_info.panel_color != last_rgaBuffer_info.panel_color) {
-			rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-		} else {
-			int check_size = 0;
-			if (rgaBuffer_info.panel_color)
-				check_size = ebc_buf_info.width * ebc_buf_info.height * 4;
-			else
-				check_size = ebc_buf_info.width * ebc_buf_info.height;
-			if (check_diff_percent((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, 1, check_size))
-				rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-		}
-	}
-
-	if (rgaBuffer_info.mRefreshMode == EPD_FORCE_FULL ||
-	    rgaBuffer_info.mRefreshMode == EPD_POWER_OFF ||
-	    rgaBuffer_info.mRefreshMode == EPD_SUSPEND) {
-		clear_fullmode_num();
-	} else if (update_fullmode_num()) {
-		rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-	}
-
-	if (rgaBuffer_info.mRefreshMode == EPD_FORCE_FULL ||
-	    rgaBuffer_info.mRefreshMode == EPD_POWER_OFF ||
-	    rgaBuffer_info.mRefreshMode == EPD_SUSPEND) {
+	if (rgaBuffer_info.mRefreshMode == EPD_FORCE_FULL) {
 		update_full_refresh_type();
 		update_full_refresh_width();
+		clear_fullmode_num();
 	}
-
 	update_force_temperature();
 	update_enable_waveform_fix();
+	update_diff_percent();
 
-	if (rgaBuffer_info.panel_color) {
-		rkcfa_para.ePlatform = (rkcfa_platform)rgaBuffer_info.panel_color;  // target hardware platform
-		rkcfa_para.eAlgoType = RKCFA_TYPE_DEFAULT;  // CFA algorithm type
-		rkcfa_para.eImgFormat = RKCFA_FMT_RGBA8888;  // input image format, one of the RGB family
-		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 4;  // unit: byte,  x4 for RGBA8888 buffer
+	switch (rgaBuffer_info.mRefreshMode) {
+		case EPD_PART_GC16:
+		case EPD_PART_GL16:
+			EBookDropPrevBuffer();
+			if (normal_support_repair && set_normal_repair()) {
+				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_REGAL;
+				rgaBuffer_info.drop_prev = 0;
+			}
+			break;
+		case EPD_FULL_GLD16:
+		case EPD_FULL_GLR16:
+		case EPD_PART_GLD16:
+		case EPD_PART_GLR16:
+			EBookDropPrevBuffer();
+			if (ebc_support_regal) {
+				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_REGAL;
+				rgaBuffer_info.drop_prev = 0;
+			}
+			break;
+		case EPD_A2:
+		case EPD_A2_FAST:
+		case EPD_DU:
+		case EPD_DU4:
+			rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_A2;
+			rgaBuffer_info.dropable = 0;
+			if (!is_fast_refresh_mode(gLastEpdMode)) {
+				rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
+				rgaBuffer_info.bClearA2comp = true;
+			}
+			break;
+		case EPD_FORCE_FULL:
+		case EPD_RESUME:
+			rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
+			rgaBuffer_info.dropable = 0;
+			if (is_fast_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_)) {
+				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_A2;
+				rgaBuffer_info.bClearA2comp = true;
+			} else if (ebc_support_regal && set_force_full_use_regal()) {
+				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_REGAL;
+				rgaBuffer_info.drop_prev = 0;
+			}
+			break;
+		case EPD_SUSPEND:
+		case EPD_POWER_OFF:
+			rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
+			rgaBuffer_info.dropable = 0;
+			if (ebc_support_regal && set_force_full_use_regal()) {
+				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_REGAL;
+				rgaBuffer_info.drop_prev = 0;
+			}
+			break;
+		default:
+			break;
+	}
 
-		ret = SetColorEinkMode(rgaBuffer_info);
+	gLastEpdMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
+
+	return 0;
+}
+
+int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
+{
+	EB_ALOGD_IF("fb fd = %d", rgaBuffer_info.fb_fd);
+	char value[PROPERTY_VALUE_MAX];
+	void *ptr_c2p_curr_buf_addr = NULL;
+	void *ptr_c2p_next_buf_addr = NULL;
+	c2p_buf_info_t c2p_curr_buf, c2p_next_buf;
+	c2p_curr_buf.cfa_fd = -1;
+	c2p_next_buf.cfa_fd = -1;
+	GetC2pBufUseCfaFd(c2p_curr_buf, gray_cur_fd);
+	GetC2pBufUseCfaFd(c2p_next_buf, gray16_fd);
+
+	rkcfa_para.eAlgoType = rgaBuffer_info.eRkcfaAlgoType;
+	rkcfa_para.ePlatform = (rkcfa_platform)rgaBuffer_info.panel_color;
+	rkcfa_para.eDisplayMode = rgaBuffer_info.mRefreshMode;
+	rkcfa_para.pSrcBuffer = (unsigned char *)rgaBuffer_info.fb_vir;
+	rkcfa_para.nSrcBufFd = rgaBuffer_info.fb_fd;
+	rkcfa_para.pDstBuffer = (unsigned char *)gray16_buffer;
+	rkcfa_para.nDstBufFd = gray16_fd;
+	rkcfa_para.pPrevBuffer = (unsigned char *)gray_cur_buffer;
+	rkcfa_para.nPrevBufFd = gray_cur_fd;
+	rkcfa_para.pPrevC2pBuffer = (unsigned char *)c2p_curr_buf.buf;
+	rkcfa_para.nPrevC2pBufFd = c2p_curr_buf.fd;
+	rkcfa_para.pCurrC2pBuffer = (unsigned char *)c2p_next_buf.buf;
+	rkcfa_para.nCurrC2pBufFd = c2p_next_buf.fd;
+	property_get("persist.ebook.contgain", value, "64");
+	rkcfa_para.nContrastGain = atoi(value);  // contrast gain,   range: [0, 128], default: 64
+	property_get("persist.ebook.satugain", value, "64");
+	rkcfa_para.nSaturationGain = atoi(value);  // saturation gain, range: [0, 128], default: 64
+	property_get("persist.ebook.lumagain", value, "64");
+	rkcfa_para.nLuminanceGain = atoi(value);  // luminance gain,  range: [0, 128], default: 64
+	property_get("persist.ebook.shargain", value, "32");
+	rkcfa_para.nSharpenGain = atoi(value);  // sharpen gain,  range: [0, 128], default: 32
+
+	// 色彩拉伸属性，是否拉伸建议按是否抖动差异配置
+	if (rkcfa_para.eAlgoType == RKCFA_TYPE_A2) {
+		property_get("persist.ebook.a2_stretchblack", value, "31");
+		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
+		property_get("persist.ebook.a2_stretchwhite", value, "224");
+		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
+	} else if (rkcfa_para.eAlgoType != RKCFA_TYPE_A2 && rkcfa_para.bDither) {
+		property_get("persist.ebook.gray256_stretchblack", value, "31");
+		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
+		property_get("persist.ebook.gray256_stretchwhite", value, "224");
+		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
 	} else {
-		rkcfa_para.ePlatform = RKCFA_PLAT_COMMON;  // target hardware platform
-		rkcfa_para.eAlgoType = RKCFA_TYPE_A2;  // CFA algorithm type
+		property_get("persist.ebook.stretchblack", value, "0");
+		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 0
+		property_get("persist.ebook.stretchwhite", value, "255");
+		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
+	}
+
+	// 黑白屏和彩屏差异配置
+	if (rgaBuffer_info.panel_color == 0) {
 		rkcfa_para.eImgFormat = RKCFA_FMT_GRAY;  // input image format, one of the RGB family
 		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 1;  // unit: byte,  x4 for RGBA8888 buffer
-
-		ret = SetEinkMode(rgaBuffer_info);
+		property_get("persist.ebook.contequal", value, "0");
+		rkcfa_para.bContrastEqual = atoi(value);  // contrast equal dis/enable, range: [0, 1], default: 0
+	} else {
+		rkcfa_para.eImgFormat = RKCFA_FMT_RGBA8888;  // input image format, one of the RGB family
+		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 4;  // unit: byte,  x4 for RGBA8888 buffer
+		property_get("persist.ebook.defalsecolor", value, "0");
+		rkcfa_para.bDeFalseColor4Gray = atoi(value);  // remove falsecolor effect, 0: disable, 1: enable, default: 0
 	}
 
-	if (rgaBuffer_info.fb_vir != NULL) {
-		rgaBuffer->UnLock(rgaBuffer_info.fb_vir);
-		rgaBuffer_info.fb_vir = NULL;
+	// A2 模式相关配置
+	property_get("persist.ebook.a2modulate", value, "1");
+	rkcfa_para.bA2Modulate = atoi(value); // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
+	if (rgaBuffer_info.bClearA2comp) {
+		rkcfa_para.nA2CompLevel = 0;
+		EB_ALOGD_IF("%s: clear a2 compensation once.", __FUNCTION__);
+	} else {
+		property_get("persist.ebook.a2complevel", value, "64");
+		rkcfa_para.nA2CompLevel = atoi(value);  // A2 compensation level, range: [0, 128], default: 64
+	}
+	property_get("persist.ebook.a2algotype", value, "1");
+	rkcfa_para.nA2AlgoType = atoi(value);  // A2 algorithm type, default: 1
+
+	// normal or regal 模式相关配置
+	property_get("persist.ebook.regaltype", value, "0");
+	rkcfa_para.nRegalType = atoi(value); // regal algorithm type
+	property_get("persist.ebook.gray256_enable", value, "0");
+	rkcfa_para.bDither = atoi(value); // do dither on regal or normal
+	property_get("persist.ebook.normal_support_regal", value, "1");
+	int normal_support_regal = atoi(value);
+
+	int ret = rkcfa_proc(rkcfa_ctx, &rkcfa_para);
+	if (ret)
+		EB_ALOGE("%s: rkcfa_proc failed!!!!", __FUNCTION__);
+
+	return 0;
+}
+
+int EBookCvtCommit::EbcCommt(rgaBuffer_info_t &rgaBuffer_info)
+{
+	if (rgaBuffer_info.drop_prev)
+		EBookDropPrevBuffer();
+
+	gray_pre_buffer = gray_cur_buffer;
+	gray_pre_fd = gray_cur_fd;
+	gray_cur_buffer = gray16_buffer;
+	gray_cur_fd = gray16_fd;
+
+	DumpLayer("y4", DUMP_Y4, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
+		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height},
+		rgaBuffer_info.mRefreshMode);
+
+	commit_buf_info.win_x1 = 0;
+	commit_buf_info.win_x2 = ebc_buf_info.width;
+	commit_buf_info.win_y1 = 0;
+	commit_buf_info.win_y2 = ebc_buf_info.height;
+	commit_buf_info.epd_mode = rgaBuffer_info.mRefreshMode;
+	commit_buf_info.dropable = !rgaBuffer_info.dropable;
+
+	EB_ALOGD_IF("%s, line = %d ,mode = %d, (x1,x2,y1,y2) = (%d,%d,%d,%d) ",
+				__FUNCTION__, __LINE__, rgaBuffer_info.mRefreshMode,
+				commit_buf_info.win_x1, commit_buf_info.win_x2,
+				commit_buf_info.win_y1, commit_buf_info.win_y2);
+
+	if (ioctl(ebc_fd, EBC_SEND_BUFFER, &commit_buf_info) != 0) {
+		EB_ALOGE("EBC_SEND_BUFFER failed\n");
+		return -1;
 	}
 
-	return ret;
+	if (ioctl(ebc_fd, EBC_GET_BUFFER, &commit_buf_info) != 0) {
+		EB_ALOGE("EBC_GET_BUFFER failed\n");
+		return -1;
+	}
+
+	unsigned long vaddr_real = intptr_t(ebc_buffer_base);
+	gray16_buffer = (int*)(vaddr_real + commit_buf_info.offset);
+	gray16_fd = commit_buf_info.dma_buf_fd;
+
+	return 0;
 }

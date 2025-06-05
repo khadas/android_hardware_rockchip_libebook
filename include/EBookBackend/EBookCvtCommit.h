@@ -35,22 +35,50 @@ enum rga_buffer_state {
 	RGA_BUFFER_DISPLAYING,
 };
 
-struct rgaBuffer_info_t {
+class rgaBuffer_info_t {
+public:
+	int Lock() {
+		fb_fd = fb_rga->GetFd();
+		int ret = fb_rga->Lock(&fb_vir);
+		if (ret || fb_vir == NULL) {
+			EB_ALOGE("%s: Failed to lock fb buffer, fb_vir =%p, ret=%d", __FUNCTION__, fb_vir, ret);
+			return -1;
+		}
+
+		return 0;
+	}
+	int UnLock() {
+		if (fb_vir != NULL) {
+			fb_rga->UnLock(fb_vir);
+			fb_vir = NULL;
+		}
+
+		return 0;
+	}
+
 	int index;
 	enum rga_buffer_state state;
-	EBookMode mExpectedMode; // The expected refresh mode set by the user
-	EBookMode mRefreshMode; // The actual refresh mode set by the driver
-	bool bOnceFullRefresh;
-	int panel_color;
-
+	std::shared_ptr<EBookBuffer> fb_rga;
 	int fb_fd;
 	void *fb_vir;
+
+	int panel_color;
+
+	EBookRefreshInfo mRefreshInfo; // The expected refresh info set by the user
+
+	rkcfa_type eRkcfaAlgoType;
+	bool bClearA2comp;
+
+	int drop_prev;
+	int dropable;
+	EBookMode mRefreshMode; // The actual refresh mode set by the driver
 };
 
 struct c2p_buf_info_t {
+	int cfa_fd;
+	std::shared_ptr<EBookBuffer> fb_rga;
 	int fd;
 	void *buf;
-	int cfa_fd;
 };
 
 #define DUMP_LAYER_TYPE_CNT (4)
@@ -82,7 +110,6 @@ public:
 
 	int Init(void);
 	int GetEBookInfo(int *width, int *height, int *width_mm, int *height_mm);
-	int SetEBookPowerMode(int power_mode);
 	void Queue(std::shared_ptr<EBookBackendContext> abCtx);
 
 protected:
@@ -96,9 +123,8 @@ private:
 
 	int Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
 	int Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
-	int ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info);
-	int ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info);
-	int EinkCommit(int epd_mode, int drop_prev, int dropable);
+	int ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info);
+	int EbcCommt(rgaBuffer_info_t &rgaBuffer_info);
 	int update_fullmode_num(void);
 	int reduce_fullmode_num(void);
 	int clear_fullmode_num(void);
@@ -108,13 +134,15 @@ private:
 	int update_enable_waveform_fix(void);
 	int set_force_full_use_regal(void);
 	int update_waiting_time(void);
+	int update_auto_clear_a2comp(void);
+	int set_ebook_power_mode(int power_mode);
+	bool is_non_droppable_frame(EBookRefreshInfo &ebook_refresh_info);
+	bool is_fast_refresh_mode(enum EBookMode mode);
 	int set_normal_repair(void);
+	void EBookDropPrevBuffer(void);
 	void CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx);
 	void FetchAndProcessBuffer(void);
-	int ProcessBuffer(struct rgaBuffer_info_t &rgaBuffer_info);
-	int PostEink(int *buffer, int mode, int dropable);
-	int SetEinkMode(struct rgaBuffer_info_t &rgaBuffer_info);
-	int SetColorEinkMode(struct rgaBuffer_info_t &rgaBuffer_info);
+	int SetEbookMode(rgaBuffer_info_t &rgaBuffer_info);
 	int update_bw_repair(void);
 	int update_diff_percent(void);
 	int CreateC2pBuf(c2p_buf_info_t &c2p_buf, int cfa_fd);
@@ -131,31 +159,33 @@ private:
 
 	bool bSchedConfig_ = false;
 
-	mutable pthread_mutex_t eink_lock_;
-
 	int ebc_fd = -1;
 	void *ebc_buffer_base = NULL;
 	int ebc_support_regal = 0;
 	int normal_support_repair = 0;
-	int normal_repair_en = 0;
-	int bw_repair_en = 0;
+	int normal_repair_en = 1;
+	int bw_repair_en = 1;
 	struct ebc_buf_info_t ebc_buf_info;
 	struct ebc_buf_info_t commit_buf_info;
-	int gLastEpdMode = EPD_PART_GC16;
+	EBookMode gLastEpdMode = EPD_PART_GC16;
 	int full_refresh_width = -1;
-	bool refresh_last_frame = true;
+	bool clear_a2comp = true;
 	int waiting_time = -1; //ms
 	int force_temperature = -1;
 	int enable_waveform_fix = 1;
 	int force_full_user_regal = 0;
-	bool close_a2comp = false;
+	int fullmode_num = 50;
+	int frame_count = -1;
+	int diff_percent = 50;
+	int auto_clear_a2comp = 1;
+	bool first_fetch_buffer = true;
+	bool ebook_is_suspend = false;
 
 	int rgaBuffer_index = 0;
 	std::shared_ptr<EBookBufferQueue> mPtrY8CacheBQ_;
 	std::shared_ptr<EBookBufferQueue> mPtrAbgr8888CacheBQ_;
 	std::shared_ptr<EBookBufferQueue> mPtrC2PCacheBQ_;
-	struct rgaBuffer_info_t rgaBuffer_infos[MaxRgaBuffers];
-	std::shared_ptr<EBookBuffer> rgaBuffers[MaxRgaBuffers];
+	rgaBuffer_info_t rgaBuffer_infos[MaxRgaBuffers];
 	int *gray16_buffer = NULL;
 	int *gray_pre_buffer = NULL;
 	int *gray_cur_buffer = NULL;
@@ -166,5 +196,4 @@ private:
 	rkcfa_proc_params rkcfa_para;
 	rkcfa_context rkcfa_ctx = 0;
 	std::vector<c2p_buf_info_t> c2p_buf_infos;
-	std::vector<std::shared_ptr<EBookBuffer>> c2p_bufs;
 };

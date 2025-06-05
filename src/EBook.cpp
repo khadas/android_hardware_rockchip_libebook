@@ -180,25 +180,6 @@ EBookError EBook::GetEBookInfo(int *width, int *height, int *width_mm,
     return EBookError::None;
 }
 
-EBookError EBook::SetEBookPowerMode(int power_mode)
-{
-    AutoLock lock(&mLock_, __func__);
-    if (lock.Lock()) return EBookError::BadOperate;
-
-    if (bInitState_ != EBookError::None)
-    {
-        EB_ALOGD_IF("EBook is not ready.");
-        return EBookError::None;
-    }
-
-    if (mEBookBackend_->SetEBookPowerMode(power_mode))
-    {
-        return EBookError::BadOperate;
-    }
-
-    return EBookError::None;
-}
-
 // Commit
 EBookError EBook::Commit(const EBookImageInfo *next_frame,  int *out_fence)
 {
@@ -217,8 +198,7 @@ EBookError EBook::Commit(const EBookImageInfo *next_frame,  int *out_fence)
     UpdateDebugLog();
 
     mCtx_->mFrame_.mNext_ = *next_frame;
-    mCtx_->mRefreshMode_ = next_frame->mRefreshInfo_.mRefreshMode_;
-    mCtx_->bOnceFullRefresh_ = next_frame->mRefreshInfo_.bOnceFullRefresh_;
+    mCtx_->mRefreshInfo_ = next_frame->mRefreshInfo_;
 
     if (mEBookBackend_->Commit(mCtx_, out_fence))
     {

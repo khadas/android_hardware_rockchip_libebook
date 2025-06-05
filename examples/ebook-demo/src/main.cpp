@@ -380,6 +380,14 @@ int main(int argc, char **argv)
         // src_buffer->DumpData();
 
         // 5. 设置源图像参数
+        EBookRefreshInfo refresh_info;
+        refresh_info.mRefreshMode_ = mode.ebook_mode;
+        refresh_info.bOnceFullRefresh_ = false;
+        refresh_info.bIsSuspend_ = false;
+        refresh_info.bIsResume_ = false;
+        refresh_info.bIsPowerOff_ = false;
+        refresh_info.bIsPowerOn_ = false;
+
         EBookImageInfo src;
         src.mBufferInfo_.iFd_           = src_buffer->GetFd();
         src.mBufferInfo_.iWidth_        = src_buffer->GetWidth();
@@ -390,8 +398,7 @@ int main(int argc, char **argv)
         src.mBufferInfo_.uBufferId_     = src_buffer->GetBufferId();
         src.mBufferInfo_.iSize_         = src_buffer->GetSize();
 
-        src.mRefreshInfo_.mRefreshMode_ = mode.ebook_mode;
-        src.mRefreshInfo_.bOnceFullRefresh_ = false;
+        src.mRefreshInfo_               = refresh_info;
 
         src.mCrop_.iLeft_               = input_image.x;
         src.mCrop_.iTop_                = input_image.y;

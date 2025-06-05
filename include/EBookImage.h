@@ -81,6 +81,30 @@ class EBookRefreshInfo
 public:
     EBookMode mRefreshMode_; /* 描述刷新模式 */
     bool bOnceFullRefresh_; /* 描述是否为单次全刷模式 */
+    bool bIsSuspend_;
+    bool bIsResume_;
+    bool bIsPowerOff_;
+    bool bIsPowerOn_;
+
+    EBookRefreshInfo()
+        : mRefreshMode_(EPD_NULL),
+          bOnceFullRefresh_(false),
+          bIsSuspend_(false),
+          bIsResume_(false),
+          bIsPowerOff_(false),
+          bIsPowerOn_(false) {};
+
+    EBookRefreshInfo& operator=(const EBookRefreshInfo& other) {
+        if (this != &other) {
+            mRefreshMode_ = other.mRefreshMode_;
+            bOnceFullRefresh_ = other.bOnceFullRefresh_;
+            bIsSuspend_ = other.bIsSuspend_;
+            bIsResume_ = other.bIsResume_;
+            bIsPowerOff_ = other.bIsPowerOff_;
+            bIsPowerOn_ = other.bIsPowerOn_;
+        }
+        return *this;
+    }
 };
 
 class EBookImageInfo

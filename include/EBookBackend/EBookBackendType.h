@@ -48,7 +48,7 @@
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 #endif
 
-#define EINK_FB_SIZE 0x500000 /* 5M */
+#define EBOOK_FB_SIZE 0x500000 /* 5M */
 
 /*
  * ebc system ioctl command
@@ -174,8 +174,7 @@ class EBookBackendContext
 public:
     int mMagic_;
     EBookVersion mVersion_;
-    EBookMode mRefreshMode_;
-    bool bOnceFullRefresh_;
+    EBookRefreshInfo mRefreshInfo_;
     EBookImageInfo mNext_;
     std::shared_ptr<EBookBuffer> mY4Buffer_;
     std::shared_ptr<EBookBuffer> mY8Buffer_;
@@ -189,8 +188,7 @@ public:
     EBookBackendContext(const std::shared_ptr<EBookContext> ctx)
         : mMagic_(ctx->mMagic_),
           mVersion_(ctx->mVersion_),
-          mRefreshMode_(ctx->mRefreshMode_),
-          bOnceFullRefresh_(ctx->bOnceFullRefresh_),
+          mRefreshInfo_(ctx->mRefreshInfo_),
           mNext_(ctx->mFrame_.mNext_),
           mParam_(ctx->mParam_),
           iFenceTimeline_(0){};
