@@ -632,7 +632,6 @@ int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
 	void *fb_vir = rgaBuffer_info.fb_vir;
 	int epd_mode = rgaBuffer_info.mRefreshMode;
 	int fb_fd = rgaBuffer_info.fb_fd;
-	bool repeat_proc = false;
 
 	void *ptr_c2p_curr_buf_addr = NULL;
 	void *ptr_c2p_next_buf_addr = NULL;
@@ -672,7 +671,6 @@ int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
 	rkcfa_para.bA2Modulate = atoi(value); // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
 	if (close_a2comp) {
 		rkcfa_para.nA2CompLevel = 0;
-		repeat_proc = true;
 		close_a2comp = false;
 		EB_ALOGD_IF("%s: close a2 compensation once.", __FUNCTION__);
 	} else {
@@ -717,11 +715,6 @@ int EBookCvtCommit::ConvertToY8Color(struct rgaBuffer_info_t &rgaBuffer_info)
 	if (ret)
 		EB_ALOGE("%s: rkcfa_proc failed!!!!", __FUNCTION__);
 
-	if (repeat_proc) {
-		EB_ALOGD_IF("%s: repeat.\n", __FUNCTION__);
-		ConvertToY8Color(rgaBuffer_info);
-	}
-
 	return 0;
 }
 
@@ -731,7 +724,6 @@ int EBookCvtCommit::ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info)
 	void *fb_vir = rgaBuffer_info.fb_vir;
 	int epd_mode = rgaBuffer_info.mRefreshMode;
 	int fb_fd = rgaBuffer_info.fb_fd;
-	bool repeat_proc = false;
 
 	void *ptr_c2p_curr_buf_addr = NULL;
 	void *ptr_c2p_next_buf_addr = NULL;
@@ -771,7 +763,6 @@ int EBookCvtCommit::ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info)
 	rkcfa_para.bA2Modulate = atoi(value); // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
 	if (close_a2comp) {
 		rkcfa_para.nA2CompLevel = 0;
-		repeat_proc = true;
 		close_a2comp = false;
 		EB_ALOGD_IF("%s: close a2 compensation once.", __FUNCTION__);
 	} else {
@@ -818,11 +809,6 @@ int EBookCvtCommit::ConvertToY8Dither(struct rgaBuffer_info_t &rgaBuffer_info)
 	int ret = rkcfa_proc(rkcfa_ctx, &rkcfa_para);
 	if (ret)
 		EB_ALOGE("%s: rkcfa_proc failed!!!!", __FUNCTION__);
-
-	if (repeat_proc) {
-		EB_ALOGD_IF("%s: repeat.\n", __FUNCTION__);
-		ConvertToY8Dither(rgaBuffer_info);
-	}
 
 	return 0;
 }
