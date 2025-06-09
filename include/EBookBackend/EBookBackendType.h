@@ -86,6 +86,7 @@
 #define EBC_GET_PREV_BUFFER        (0x701e)
 #define EBC_GET_SUPPORT_REGAL      (0x701f)
 #define EBC_ENABLE_NORMAL_REPAIR   (0x7020)
+#define EBC_BALANCE_CTL            (0x7021)
 
 /*
  * ebc buf format

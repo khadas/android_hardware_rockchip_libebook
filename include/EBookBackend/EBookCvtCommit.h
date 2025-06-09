@@ -135,7 +135,7 @@ private:
 	int set_force_full_use_regal(void);
 	int update_waiting_time(void);
 	int update_auto_clear_a2comp(void);
-	int set_ebook_power_mode(int power_mode);
+	int set_ebc_power_mode(int power_mode);
 	bool is_non_droppable_frame(EBookRefreshInfo &ebook_refresh_info);
 	bool is_fast_refresh_mode(enum EBookMode mode);
 	int set_normal_repair(void);
@@ -165,6 +165,7 @@ private:
 	int normal_support_repair = 0;
 	int normal_repair_en = 1;
 	int bw_repair_en = 1;
+	int bw_balance_ctl = 0;
 	struct ebc_buf_info_t ebc_buf_info;
 	struct ebc_buf_info_t commit_buf_info;
 	EBookMode gLastEpdMode = EPD_PART_GC16;
@@ -180,6 +181,7 @@ private:
 	int auto_clear_a2comp = 1;
 	bool first_fetch_buffer = true;
 	bool ebook_is_suspend = false;
+	bool ebook_is_poweroff = false;
 
 	int rgaBuffer_index = 0;
 	std::shared_ptr<EBookBufferQueue> mPtrY8CacheBQ_;
