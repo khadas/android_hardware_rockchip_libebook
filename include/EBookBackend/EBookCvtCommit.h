@@ -133,7 +133,7 @@ private:
 	int update_force_temperature(void);
 	int update_enable_waveform_fix(void);
 	int set_force_full_use_regal(void);
-	int update_waiting_time(void);
+	int update_waiting_time(int *method);
 	int update_auto_clear_a2comp(void);
 	int set_ebc_power_mode(int power_mode);
 	bool is_non_droppable_frame(EBookRefreshInfo &ebook_refresh_info);

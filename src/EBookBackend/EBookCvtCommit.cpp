@@ -750,12 +750,17 @@ int EBookCvtCommit::set_normal_repair(void)
 	return temp;
 }
 
-int EBookCvtCommit::update_waiting_time(void)
+int EBookCvtCommit::update_waiting_time(int *method)
 {
 	char value[PROPERTY_VALUE_MAX];
-	property_get("persist.ebook.waiting_time", value, "-1");
 	int temp;
 
+	/* method & (1 << 0) == (0: 开始变化的第一帧有效, 1: 每次丢帧后的第一帧有效)
+	   method & (1 << 1) == (0: 超时或新帧来临时丢帧 1: 超时时丢帧) */
+	property_get("persist.ebook.waiting_time_method", value, "0");
+	*method = atoi(value);
+
+	property_get("persist.ebook.waiting_time", value, "-1");
 	temp = atoi(value);
 	if (temp != waiting_time)
 		waiting_time = temp;
@@ -876,7 +881,7 @@ static int  check_diff_percent(uint64_t *new_buffer, uint64_t *old_buffer, int p
 	for (i = 0; i < check_size / 8; i++) {
 		new_buffer_temp = *new_buffer++;
 		old_buffer_temp = *old_buffer++;
-		if (new_buffer_temp != old_buffer_temp)
+		if (new_buffer_temp ^ old_buffer_temp)
 			diff_count++;
 		if (diff_count > vaild_size)
 			return 1;
@@ -982,6 +987,7 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	int check_size = 0;
 	int diff = 1;
 	int wait_ret = 0;
+	int drop_method = 0;
 
 	Lock();
 
@@ -1045,7 +1051,7 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		goto OUT;
 	}
 
-	// 第一帧进行帧等待, 若等待时间内有新帧，则跳过当前帧
+	// 帧等待
 	if (drop_due_to_new_frame) {
 		EB_ALOGD_IF("last mRefreshInfo: refreshMode=%d onceFullRefresh=%s"
 				" bIsSuspend_=%s bIsResume_=%s bIsPowerOff_=%s bIsPowerOn_=%s",
@@ -1058,16 +1064,32 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		if (is_non_droppable_frame(lastRefreshInfo))
 			rgaBuffer_info.mRefreshInfo = lastRefreshInfo;
 	} else {
-		if (update_waiting_time() > 0 && first_fetch_buffer && !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo)) {
+		if (update_waiting_time(&drop_method) > 0 && ((drop_method & 1) || first_fetch_buffer) &&
+		    !is_fast_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_) &&
+		    !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo)) {
 			EB_ALOGD_IF("waiting for new frame");
-			//wait for new frame
-			wait_ret = WaitForSignalOrExitLocked(waiting_time * 1000000);
-			if (wait_ret != -ETIMEDOUT)  {
-				lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
-				drop_due_to_new_frame = true;
-				EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+			if (drop_method & (1 << 1)) {
 				Unlock();
-				goto OUT;
+				usleep(waiting_time * 1000);
+				Lock();
+				if (rgaBuffer_infos[rgaBuffer_index].state == RGA_BUFFER_PENDING) {
+					lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
+					drop_due_to_new_frame = true;
+					EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+					Unlock();
+					goto OUT;
+				}
+			} else {
+				EB_ALOGD_IF("waiting for new frame");
+				//wait for new frame
+				wait_ret = WaitForSignalOrExitLocked(waiting_time * 1000000);
+				if (wait_ret != -ETIMEDOUT) {
+					lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
+					drop_due_to_new_frame = true;
+					EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+					Unlock();
+					goto OUT;
+				}
 			}
 		}
 	}
