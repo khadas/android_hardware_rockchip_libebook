@@ -111,6 +111,7 @@ public:
 	int Init(void);
 	int GetEBookInfo(int *width, int *height, int *width_mm, int *height_mm);
 	void Queue(std::shared_ptr<EBookBackendContext> abCtx);
+	int SetEBookPowerMode(int power_mode);
 
 protected:
 	void Routine() override;

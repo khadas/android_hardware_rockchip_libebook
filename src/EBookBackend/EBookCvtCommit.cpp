@@ -208,6 +208,10 @@ int EBookCvtCommit::GetEBookInfo(int *width, int *height, int *width_mm, int *he
 
 	return 0;
 }
+int EBookCvtCommit::SetEBookPowerMode(int power_mode)
+{
+	return set_ebc_power_mode(power_mode);
+}
 
 void EBookCvtCommit::Queue(std::shared_ptr<EBookBackendContext> abCtx)
 {
@@ -1139,11 +1143,9 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 	} else if (rgaBuffer_info.mRefreshInfo.bIsResume_) {
 		rgaBuffer_info.mRefreshMode = EPD_RESUME;
 		ebook_is_suspend = false;
-		set_ebc_power_mode(1);
 	} else if (rgaBuffer_info.mRefreshInfo.bIsSuspend_) {
 		rgaBuffer_info.mRefreshMode = EPD_SUSPEND;
 		ebook_is_suspend = true;
-		set_ebc_power_mode(0);
 	} else if (ebook_is_suspend || ebook_is_poweroff) {
 		rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
 	} else if (rgaBuffer_info.mRefreshInfo.bOnceFullRefresh_ || update_bw_repair() ||
@@ -1256,24 +1258,6 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	property_get("persist.ebook.shargain", value, "32");
 	rkcfa_para.nSharpenGain = atoi(value);  // sharpen gain,  range: [0, 128], default: 32
 
-	// 色彩拉伸属性，是否拉伸建议按是否抖动差异配置
-	if (rkcfa_para.eAlgoType == RKCFA_TYPE_A2) {
-		property_get("persist.ebook.a2_stretchblack", value, "31");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
-		property_get("persist.ebook.a2_stretchwhite", value, "224");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
-	} else if (rkcfa_para.eAlgoType != RKCFA_TYPE_A2 && rkcfa_para.bDither) {
-		property_get("persist.ebook.gray256_stretchblack", value, "31");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
-		property_get("persist.ebook.gray256_stretchwhite", value, "224");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
-	} else {
-		property_get("persist.ebook.stretchblack", value, "0");
-		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 0
-		property_get("persist.ebook.stretchwhite", value, "255");
-		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
-	}
-
 	// 黑白屏和彩屏差异配置
 	if (rgaBuffer_info.panel_color == 0) {
 		rkcfa_para.eImgFormat = RKCFA_FMT_GRAY;  // input image format, one of the RGB family
@@ -1307,6 +1291,24 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	rkcfa_para.bDither = atoi(value); // do dither on regal or normal
 	property_get("persist.ebook.normal_support_regal", value, "1");
 	int normal_support_regal = atoi(value);
+
+	// 色彩拉伸属性，是否拉伸建议按是否抖动差异配置
+	if (rkcfa_para.eAlgoType == RKCFA_TYPE_A2) {
+		property_get("persist.ebook.a2_stretchblack", value, "31");
+		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 31
+		property_get("persist.ebook.a2_stretchwhite", value, "224");
+		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 224
+	} else if (rkcfa_para.eAlgoType != RKCFA_TYPE_A2 && rkcfa_para.bDither) {
+		property_get("persist.ebook.gray256_stretchblack", value, "0");
+		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 0
+		property_get("persist.ebook.gray256_stretchwhite", value, "255");
+		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
+	} else {
+		property_get("persist.ebook.stretchblack", value, "0");
+		rkcfa_para.nStretchBlack = atoi(value); // stretch black level, range: [0, 127], default: 0
+		property_get("persist.ebook.stretchwhite", value, "255");
+		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
+	}
 
 	int ret = rkcfa_proc(rkcfa_ctx, &rkcfa_para);
 	if (ret)

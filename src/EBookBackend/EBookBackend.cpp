@@ -157,6 +157,24 @@ EBookError EBookBackend::GetEBookInfo(int *width, int *height, int *width_mm,
     return EBookError::None;
 }
 
+EBookError EBookBackend::SetEBookPowerMode(int power_mode)
+{
+    if (mInit_ == false)
+    {
+        EB_ALOGE("EBookBackend not initialized, unable to operate ebook.");
+        return EBookError::BadInit;
+    }
+
+    int ret = mEBookCvtCommit_.SetEBookPowerMode(power_mode);
+    if (ret)
+    {
+        EB_ALOGE("SetEBookPowerMode failed ret=%d\n", ret);
+        return EBookError::BadInit;
+    }
+
+    return EBookError::None;
+}
+
 int EBookBackend::Commit(const std::shared_ptr<EBookContext> ctx,
                          int *out_fence)
 {
