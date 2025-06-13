@@ -772,6 +772,24 @@ int EBookCvtCommit::update_waiting_time(int *method)
 	return temp;
 }
 
+int EBookCvtCommit::update_resume_waiting_time(bool resume, int *method)
+{
+	char value[PROPERTY_VALUE_MAX];
+	int temp;
+
+	if (!resume)
+		return -1;
+
+	*method = 3;
+
+	property_get("persist.ebook.resume_waiting_time", value, "-1");
+	temp = atoi(value);
+	if (temp != waiting_time)
+		waiting_time = temp;
+
+	return temp;
+}
+
 int EBookCvtCommit::update_auto_clear_a2comp(void)
 {
 	char value[PROPERTY_VALUE_MAX];
@@ -814,6 +832,34 @@ bool EBookCvtCommit::is_fast_refresh_mode(enum EBookMode mode) {
 		return true;
 	else
 		return false;
+}
+
+bool EBookCvtCommit::is_delay_power_mode() {
+	if (delay_power_on || delay_suspend ||
+	    delay_resume || delay_power_off)
+		return true;
+	else
+		return false;
+}
+
+bool EBookCvtCommit::update_delay_power_mode(EBOOK_POWER_STATE mEbookPowerState) {
+	char value[PROPERTY_VALUE_MAX];
+	property_get("persist.ebook.delay_power_mode", value, "0");
+
+	int mask = 1 << (int)mEbookPowerState;
+	bool delay = !!(atoi(value) & mask);
+
+	return delay;
+}
+
+bool EBookCvtCommit::update_commit_white_frame(EBOOK_POWER_STATE mEbookPowerState) {
+	char value[PROPERTY_VALUE_MAX];
+	property_get("persist.ebook.commit_white_frame", value, "0");
+
+	int mask = 1 << (int)mEbookPowerState;
+	bool commit = !!(atoi(value) & mask);
+
+	return commit;
 }
 
 void EBookCvtCommit::EBookDropPrevBuffer(void) {
@@ -992,16 +1038,22 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	int diff = 1;
 	int wait_ret = 0;
 	int drop_method = 0;
+	bool first_fetch_buffer = false;
 
 	Lock();
 
 	if (rgaBuffer_infos[rgaBuffer_index].state != RGA_BUFFER_PENDING) {
-		// 若上一帧为A2/DU, 且不是补刷帧, 则补刷一帧清历史帧纹理残留
 		if (is_fast_refresh_mode(rgaBuffer_infos[1 - rgaBuffer_index].mRefreshMode) &&
-		    !clear_a2comp && update_auto_clear_a2comp()) {
-			first_fetch_buffer = false;
+		    update_auto_clear_a2comp() && !clear_a2comp) {
+			// 若上一帧为A2/DU, 且不是补刷帧, 则补刷一帧清历史帧纹理残留
+			clear_a2comp = true;
+			wait_ret = 0;
+		} else if (is_delay_power_mode() && rgaBuffer_infos[1 - rgaBuffer_index].state == RGA_BUFFER_IDLE) {
+			// 若是延迟全刷，且没有等待显示内容，则补刷一帧
+			clear_a2comp = false;
 			wait_ret = 0;
 		} else {
+			clear_a2comp = false;
 			wait_ret = WaitForSignalOrExitLocked();
 			first_fetch_buffer = true;
 			if (wait_ret) {
@@ -1010,17 +1062,13 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 			}
 		}
 	} else {
-		first_fetch_buffer = false;
+		clear_a2comp = false;
 	}
 
 	// 若当前缓冲区没有等待显示内容，则继续显示上一个缓冲区的内容
 	if (rgaBuffer_infos[rgaBuffer_index].state != RGA_BUFFER_PENDING &&
-	    rgaBuffer_infos[1 - rgaBuffer_index].state == RGA_BUFFER_IDLE) {
+	    rgaBuffer_infos[1 - rgaBuffer_index].state == RGA_BUFFER_IDLE)
 		rgaBuffer_index = 1 - rgaBuffer_index;
-		clear_a2comp = true;
-	} else {
-		clear_a2comp = false;
-	}
 
 	// 取帧
 	rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
@@ -1040,23 +1088,30 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_DEFAULT;
 	rgaBuffer_info.drop_prev = 1;
 	rgaBuffer_info.dropable = 1;
+	rgaBuffer_info.bCommitWhiteFrame = false;
 
-	// 若当前帧与上一帧相同，且不是不可丢帧，且不是帧等待的新帧，且不是A2补偿帧，则跳过当前帧
+	// 无差异时丢帧判断
 	if (rgaBuffer_info.panel_color)
 		check_size = ebc_buf_info.width * ebc_buf_info.height * 4;
 	else
 		check_size = ebc_buf_info.width * ebc_buf_info.height;
 	if (rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL)
 		diff = check_diff_percent((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, 0, check_size);
-	if (!diff && !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo) &&
-	    !drop_due_to_new_frame && !rgaBuffer_info.bClearA2comp) {
+	if (!diff && // 当前帧与上一帧相同
+	    !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo) && // 不是不可丢帧
+	    !drop_due_to_new_frame && // 不是帧等待的新帧
+	    !rgaBuffer_info.bClearA2comp && // 不是A2补偿帧
+	    !is_delay_power_mode()) //不是延迟电源模式
+	{
+		// 不带模式继承地跳过当前帧
 		EB_ALOGD_IF("same frame, drop this frame");
 		Unlock();
 		goto OUT;
 	}
 
-	// 帧等待
+	// 帧等待判断
 	if (drop_due_to_new_frame) {
+		// 继承上一帧的刷新模式
 		EB_ALOGD_IF("last mRefreshInfo: refreshMode=%d onceFullRefresh=%s"
 				" bIsSuspend_=%s bIsResume_=%s bIsPowerOff_=%s bIsPowerOn_=%s",
 				lastRefreshInfo.mRefreshMode_,
@@ -1068,9 +1123,9 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		if (is_non_droppable_frame(lastRefreshInfo))
 			rgaBuffer_info.mRefreshInfo = lastRefreshInfo;
 	} else {
-		if (update_waiting_time(&drop_method) > 0 && ((drop_method & 1) || first_fetch_buffer) &&
-		    !is_fast_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_) &&
-		    !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo)) {
+		if ((update_resume_waiting_time(rgaBuffer_info.mRefreshInfo.bIsResume_, &drop_method) > 0 ||
+		     (update_waiting_time(&drop_method) > 0 && ((drop_method & 1) || first_fetch_buffer))) &&
+		    !is_fast_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_)) { // 不是快速刷新模式
 			EB_ALOGD_IF("waiting for new frame");
 			if (drop_method & (1 << 1)) {
 				Unlock();
@@ -1115,14 +1170,21 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		EB_ALOGE("SetEbookMode failed, ret=%d", ret);
 		goto OUT;
 	}
+	if (rgaBuffer_info.bCommitWhiteFrame) {
+		ret = EbcCommitWhiteFrame(rgaBuffer_info);
+		if (ret) {
+			EB_ALOGE("EbcCommitWhiteFrame failed, ret=%d", ret);
+			goto OUT;
+		}
+	}
 	ret = ConvertToY8ByRkcfa(rgaBuffer_info);
 	if (ret) {
 		EB_ALOGE("ConvertToY8ByRkcfa failed, ret=%d", ret);
 		goto OUT;
 	}
-	ret = EbcCommt(rgaBuffer_info);
+	ret = EbcCommit(rgaBuffer_info);
 	if (ret) {
-		EB_ALOGE("EbcCommt failed, ret=%d", ret);
+		EB_ALOGE("EbcCommit failed, ret=%d", ret);
 		goto OUT;
 	}
 
@@ -1135,24 +1197,72 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 {
 	// ATRACE_CALL();
 
-	if (rgaBuffer_info.mRefreshInfo.bIsPowerOn_) {
+	if (rgaBuffer_info.mRefreshInfo.bIsPowerOn_) { // 开机帧
+		rgaBuffer_info.mRefreshInfo.bIsPowerOn_ = false;
+		mEbookPowerState = EBOOK_POWERON;
+		rgaBuffer_info.bCommitWhiteFrame = update_commit_white_frame(mEbookPowerState);
+		delay_power_on = update_delay_power_mode(mEbookPowerState);
+		if (!delay_power_on) {
+			rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
+			mEbookPowerState = EBOOK_RESUMED;
+		} else {
+			rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
+		}
+	} else if (delay_power_on) { // 延迟开机帧
+		delay_power_on = false;
 		rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
-	} else if (rgaBuffer_info.mRefreshInfo.bIsPowerOff_) {
-		rgaBuffer_info.mRefreshMode = EPD_POWER_OFF;
-		ebook_is_poweroff = true;
-	} else if (rgaBuffer_info.mRefreshInfo.bIsResume_) {
-		rgaBuffer_info.mRefreshMode = EPD_RESUME;
-		ebook_is_suspend = false;
-	} else if (rgaBuffer_info.mRefreshInfo.bIsSuspend_) {
+		mEbookPowerState = EBOOK_RESUMED;
+	} else if (rgaBuffer_info.mRefreshInfo.bIsSuspend_) { // 休眠帧
+		rgaBuffer_info.mRefreshInfo.bIsSuspend_ = false;
+		mEbookPowerState = EBOOK_SUSPENDING;
+		rgaBuffer_info.bCommitWhiteFrame = update_commit_white_frame(mEbookPowerState);
+		delay_suspend = update_delay_power_mode(mEbookPowerState);
+		if (!delay_suspend) {
+			rgaBuffer_info.mRefreshMode = EPD_SUSPEND;
+			mEbookPowerState = EBOOK_SUSPENDED;
+		} else {
+			rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
+		}
+	} else if (delay_suspend) { // 延迟休眠帧
+		delay_suspend = false;
 		rgaBuffer_info.mRefreshMode = EPD_SUSPEND;
-		ebook_is_suspend = true;
-	} else if (ebook_is_suspend || ebook_is_poweroff) {
+		mEbookPowerState = EBOOK_SUSPENDED;
+	} else if (rgaBuffer_info.mRefreshInfo.bIsResume_) { // 唤醒帧
+		rgaBuffer_info.mRefreshInfo.bIsResume_ = false;
+		mEbookPowerState = EBOOK_RESUMING;
+		rgaBuffer_info.bCommitWhiteFrame = update_commit_white_frame(mEbookPowerState);
+		delay_resume = update_delay_power_mode(mEbookPowerState);
+		if (!delay_resume) {
+			rgaBuffer_info.mRefreshMode = EPD_RESUME;
+			mEbookPowerState = EBOOK_RESUMED;
+		} else {
+			rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
+		}
+	} else if (delay_resume) { // 延迟唤醒帧
+		delay_resume = false;
+		rgaBuffer_info.mRefreshMode = EPD_RESUME;
+		mEbookPowerState = EBOOK_RESUMED;
+	} else if (rgaBuffer_info.mRefreshInfo.bIsPowerOff_) { // 关机帧
+		rgaBuffer_info.mRefreshInfo.bIsPowerOff_ = false;
+		mEbookPowerState = EBOOK_POWEROFF;
+		rgaBuffer_info.bCommitWhiteFrame = update_commit_white_frame(mEbookPowerState);
+		delay_power_off = update_delay_power_mode(mEbookPowerState);
+		if (!delay_power_off) {
+			rgaBuffer_info.mRefreshMode = EPD_POWER_OFF;
+		} else {
+			rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
+		}
+	} else if (delay_power_off) { // 延迟关机帧
+		delay_power_off = false;
+		rgaBuffer_info.mRefreshMode = EPD_POWER_OFF;
+	} else if (mEbookPowerState == EBOOK_SUSPENDED || mEbookPowerState == EBOOK_POWEROFF) { // 休眠后或关机后
 		rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
 	} else if (rgaBuffer_info.mRefreshInfo.bOnceFullRefresh_ || update_bw_repair() ||
-		   isTransitionRendering() || update_fullmode_num())
+		   isTransitionRendering() || update_fullmode_num()) {// 单次全刷
 		rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-	else
+	} else {
 		rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
+	}
 	EB_ALOGD_IF("mRefreshMode = %d\n", rgaBuffer_info.mRefreshMode);
 
 	if (rgaBuffer_info.mRefreshMode == EPD_FORCE_FULL) {
@@ -1317,7 +1427,58 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	return 0;
 }
 
-int EBookCvtCommit::EbcCommt(rgaBuffer_info_t &rgaBuffer_info)
+int EBookCvtCommit::EbcCommitWhiteFrame(rgaBuffer_info_t &rgaBuffer_info)
+{
+	if (rgaBuffer_info.drop_prev)
+		EBookDropPrevBuffer();
+	rgaBuffer_info.drop_prev = 0;
+
+	c2p_buf_info_t c2p_buf;
+	c2p_buf.cfa_fd = -1;
+	GetC2pBufUseCfaFd(c2p_buf, gray16_fd);
+	rgabuf_sync_start(c2p_buf.fd);
+	memset(c2p_buf.buf, 0xff, ebc_buf_info.width * ebc_buf_info.height);
+	rgabuf_sync_end(c2p_buf.fd);
+	memset(gray16_buffer, 0xf0, ebc_buf_info.width * ebc_buf_info.height);
+
+	gray_pre_buffer = gray_cur_buffer;
+	gray_pre_fd = gray_cur_fd;
+	gray_cur_buffer = gray16_buffer;
+	gray_cur_fd = gray16_fd;
+
+	DumpLayer("y4", DUMP_Y4, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
+		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height},
+		rgaBuffer_info.mRefreshMode);
+
+	commit_buf_info.win_x1 = 0;
+	commit_buf_info.win_x2 = ebc_buf_info.width;
+	commit_buf_info.win_y1 = 0;
+	commit_buf_info.win_y2 = ebc_buf_info.height;
+	commit_buf_info.epd_mode = EPD_DU4;
+	commit_buf_info.dropable = !rgaBuffer_info.dropable;
+
+	EB_ALOGD_IF("mode = %d, (x1,x2,y1,y2) = (%d,%d,%d,%d) ", rgaBuffer_info.mRefreshMode,
+			commit_buf_info.win_x1, commit_buf_info.win_x2,
+			commit_buf_info.win_y1, commit_buf_info.win_y2);
+
+	if (ioctl(ebc_fd, EBC_SEND_BUFFER, &commit_buf_info) != 0) {
+		EB_ALOGE("EBC_SEND_BUFFER failed\n");
+		return -1;
+	}
+
+	if (ioctl(ebc_fd, EBC_GET_BUFFER, &commit_buf_info) != 0) {
+		EB_ALOGE("EBC_GET_BUFFER failed\n");
+		return -1;
+	}
+
+	unsigned long vaddr_real = intptr_t(ebc_buffer_base);
+	gray16_buffer = (int*)(vaddr_real + commit_buf_info.offset);
+	gray16_fd = commit_buf_info.dma_buf_fd;
+
+	return 0;
+}
+
+int EBookCvtCommit::EbcCommit(rgaBuffer_info_t &rgaBuffer_info)
 {
 	if (rgaBuffer_info.drop_prev)
 		EBookDropPrevBuffer();

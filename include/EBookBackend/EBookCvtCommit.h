@@ -68,6 +68,7 @@ public:
 
 	rkcfa_type eRkcfaAlgoType;
 	bool bClearA2comp;
+	bool bCommitWhiteFrame;
 
 	int drop_prev;
 	int dropable;
@@ -102,6 +103,15 @@ struct DumpBufInfo {
 	int size;
 };
 
+enum EBOOK_POWER_STATE {
+	EBOOK_POWERON,
+	EBOOK_SUSPENDING,
+	EBOOK_SUSPENDED,
+	EBOOK_RESUMING,
+	EBOOK_RESUMED,
+	EBOOK_POWEROFF,
+};
+
 class EBookCvtCommit : public Worker
 {
 public:
@@ -125,7 +135,8 @@ private:
 	int Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
 	int Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
 	int ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info);
-	int EbcCommt(rgaBuffer_info_t &rgaBuffer_info);
+	int EbcCommitWhiteFrame(rgaBuffer_info_t &rgaBuffer_info);
+	int EbcCommit(rgaBuffer_info_t &rgaBuffer_info);
 	int update_fullmode_num(void);
 	int reduce_fullmode_num(void);
 	int clear_fullmode_num(void);
@@ -135,10 +146,14 @@ private:
 	int update_enable_waveform_fix(void);
 	int set_force_full_use_regal(void);
 	int update_waiting_time(int *method);
+	int update_resume_waiting_time(bool resume, int *method);
 	int update_auto_clear_a2comp(void);
 	int set_ebc_power_mode(int power_mode);
 	bool is_non_droppable_frame(EBookRefreshInfo &ebook_refresh_info);
 	bool is_fast_refresh_mode(enum EBookMode mode);
+	bool is_delay_power_mode(void);
+	bool update_delay_power_mode(EBOOK_POWER_STATE mEbookPowerState);
+	bool update_commit_white_frame(EBOOK_POWER_STATE mEbookPowerState);
 	int set_normal_repair(void);
 	void EBookDropPrevBuffer(void);
 	void CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx);
@@ -180,9 +195,11 @@ private:
 	int frame_count = -1;
 	int diff_percent = 50;
 	int auto_clear_a2comp = 1;
-	bool first_fetch_buffer = true;
-	bool ebook_is_suspend = false;
-	bool ebook_is_poweroff = false;
+	EBOOK_POWER_STATE mEbookPowerState = EBOOK_POWEROFF;
+	bool delay_power_on = false;
+	bool delay_suspend = false;
+	bool delay_resume = false;
+	bool delay_power_off = false;
 
 	int rgaBuffer_index = 0;
 	std::shared_ptr<EBookBufferQueue> mPtrY8CacheBQ_;
