@@ -62,6 +62,8 @@ public:
 	int fb_fd;
 	void *fb_vir;
 
+	long buffer_time_line;
+
 	int panel_color;
 
 	EBookRefreshInfo mRefreshInfo; // The expected refresh info set by the user
@@ -70,6 +72,7 @@ public:
 	bool bClearA2comp;
 	bool bCommitWhiteFrame;
 
+	int diff;
 	int drop_prev;
 	int dropable;
 	EBookMode mRefreshMode; // The actual refresh mode set by the driver
@@ -130,7 +133,7 @@ private:
 	int SignalFinishFence(std::shared_ptr<EBookBackendContext> abCtx);
 	int AllocRgaBuffer(std::shared_ptr<EBookBuffer> &dstBuffer, enum rga_buffer_type type, int width, int height, int32_t format);
 	int ConvertByRga(const EBookImageInfo &srcBuffer,const std::shared_ptr<EBookBuffer> dstBuffer);
-	int DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode);
+	int DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode, long timeline);
 
 	int Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
 	int Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
@@ -151,11 +154,12 @@ private:
 	int set_ebc_power_mode(int power_mode);
 	bool is_non_droppable_frame(EBookRefreshInfo &ebook_refresh_info);
 	bool is_fast_refresh_mode(enum EBookMode mode);
+	bool is_normal_or_regal_refresh_mode(enum EBookMode mode);
 	bool is_delay_power_mode(void);
 	bool update_delay_power_mode(EBOOK_POWER_STATE mEbookPowerState);
 	bool update_commit_white_frame(EBOOK_POWER_STATE mEbookPowerState);
 	int set_normal_repair(void);
-	void EBookDropPrevBuffer(void);
+	bool EBookDropPrevBuffer(void);
 	void CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx);
 	void FetchAndProcessBuffer(void);
 	int SetEbookMode(rgaBuffer_info_t &rgaBuffer_info);
@@ -200,6 +204,10 @@ private:
 	bool delay_suspend = false;
 	bool delay_resume = false;
 	bool delay_power_off = false;
+
+	long buffer_time_line = 0;
+	long last_show_time_line = 0;
+	long show_time_line = 0;
 
 	int rgaBuffer_index = 0;
 	std::shared_ptr<EBookBufferQueue> mPtrY8CacheBQ_;

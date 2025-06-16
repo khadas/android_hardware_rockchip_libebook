@@ -29,7 +29,7 @@
 
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 
-static char optstr[] = "i:m:f:H:t:";
+static char optstr[] = "i:m:f:H:t:r";
 
 static void usage(char *name)
 {
@@ -246,7 +246,7 @@ int parse_ebook_mode(struct mode_arg *pipe, const char *arg)
 }
 
 // 解析输入参数
-int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode, bool *input_is_c8)
+int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode, bool *input_is_c8, bool *reset)
 {
     int c;
     unsigned int args = 0;
@@ -280,6 +280,7 @@ int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode, bo
                 }
                 break;
             case 't': mode->run_time_interval = atoi(optarg); break;
+            case 'r': *reset = true; break;
             case 'H': exit = true; break;
             default: exit = true; break;
         }
@@ -310,11 +311,12 @@ int parse_argv(int argc, char **argv, image_arg *input_image, mode_arg *mode, bo
 int main(int argc, char **argv)
 {
     bool input_is_c8 = false;
+    bool reset = false;
     image_arg input_image;
     mode_arg mode;
     memset(&input_image, 0x00, sizeof(input_image));
     memset(&mode, 0x00, sizeof(mode));
-    if (parse_argv(argc, argv, &input_image, &mode, &input_is_c8))
+    if (parse_argv(argc, argv, &input_image, &mode, &input_is_c8, &reset))
     {
         return -1;
     }
@@ -367,6 +369,8 @@ int main(int argc, char **argv)
     }
 
     int offset = 0;
+    if (reset)
+        offset = -1;
     int index = 0;
     input_image.size = src_buffer->GetSize();
     if (input_is_c8)
@@ -375,39 +379,73 @@ int main(int argc, char **argv)
     while (offset < input_image.total_size) {
         fprintf(stdout, "index: %d, path: %s, total_size = %d, offset = %d\n",
                 (index++), input_image.image_path, input_image.total_size, offset);
-        // 4. 从外部获取源图像数据，并按照申请格式打印输出
-        src_buffer->FillFromFile(input_image.image_path, &input_image.total_size, offset, input_image.size);
-        // src_buffer->DumpData();
 
-        // 5. 设置源图像参数
         EBookRefreshInfo refresh_info;
-        refresh_info.mRefreshMode_ = mode.ebook_mode;
-        refresh_info.bOnceFullRefresh_ = false;
-        refresh_info.bIsSuspend_ = false;
-        refresh_info.bIsResume_ = false;
-        refresh_info.bIsPowerOff_ = false;
-        refresh_info.bIsPowerOn_ = false;
-
         EBookImageInfo src;
-        src.mBufferInfo_.iFd_           = src_buffer->GetFd();
-        src.mBufferInfo_.iWidth_        = src_buffer->GetWidth();
-        src.mBufferInfo_.iHeight_       = src_buffer->GetHeight();
-        src.mBufferInfo_.iFormat_       = src_buffer->GetFourccFormat();
-        src.mBufferInfo_.iStride_       = src_buffer->GetStride();
-        src.mBufferInfo_.iHeightStride_ = src_buffer->GetHeightStride();
-        src.mBufferInfo_.uBufferId_     = src_buffer->GetBufferId();
-        src.mBufferInfo_.iSize_         = src_buffer->GetSize();
 
-        src.mRefreshInfo_               = refresh_info;
+        if (offset == -1) {
+            // 5. 设置源图像参数
+            refresh_info.mRefreshMode_ = EPD_RESET;
+            refresh_info.bOnceFullRefresh_ = false;
+            refresh_info.bIsSuspend_ = false;
+            refresh_info.bIsResume_ = false;
+            refresh_info.bIsPowerOff_ = false;
+            refresh_info.bIsPowerOn_ = false;
 
-        src.mCrop_.iLeft_               = input_image.x;
-        src.mCrop_.iTop_                = input_image.y;
-        src.mCrop_.iRight_              = input_image.x + input_image.crop_w;
-        src.mCrop_.iBottom_             = input_image.y + input_image.crop_h;
+            src.mBufferInfo_.iFd_           = src_buffer->GetFd();
+            src.mBufferInfo_.iWidth_        = src_buffer->GetWidth();
+            src.mBufferInfo_.iHeight_       = src_buffer->GetHeight();
+            src.mBufferInfo_.iFormat_       = src_buffer->GetFourccFormat();
+            src.mBufferInfo_.iStride_       = src_buffer->GetStride();
+            src.mBufferInfo_.iHeightStride_ = src_buffer->GetHeightStride();
+            src.mBufferInfo_.uBufferId_     = src_buffer->GetBufferId();
+            src.mBufferInfo_.iSize_         = src_buffer->GetSize();
 
-        if (input_image.afbc)
-        {
-            src.mBufferInfo_.uMask_ = EBookBufferMask::EB_AFBC_FORMATE;
+            src.mRefreshInfo_               = refresh_info;
+
+            src.mCrop_.iLeft_               = input_image.x;
+            src.mCrop_.iTop_                = input_image.y;
+            src.mCrop_.iRight_              = input_image.x + input_image.crop_w;
+            src.mCrop_.iBottom_             = input_image.y + input_image.crop_h;
+
+            if (input_image.afbc)
+            {
+                src.mBufferInfo_.uMask_ = EBookBufferMask::EB_AFBC_FORMATE;
+            }
+        } else {
+            // 4. 从外部获取源图像数据，并按照申请格式打印输出
+            src_buffer->FillFromFile(input_image.image_path, &input_image.total_size, offset, input_image.size);
+            // src_buffer->DumpData();
+
+            // 5. 设置源图像参数
+            refresh_info.mRefreshMode_ = mode.ebook_mode;
+            refresh_info.bOnceFullRefresh_ = false;
+            refresh_info.bIsSuspend_ = false;
+            refresh_info.bIsResume_ = false;
+            refresh_info.bIsPowerOff_ = false;
+            refresh_info.bIsPowerOn_ = false;
+
+            src.mBufferInfo_.iFd_           = src_buffer->GetFd();
+            src.mBufferInfo_.iWidth_        = src_buffer->GetWidth();
+            src.mBufferInfo_.iHeight_       = src_buffer->GetHeight();
+            src.mBufferInfo_.iFormat_       = src_buffer->GetFourccFormat();
+            src.mBufferInfo_.iStride_       = src_buffer->GetStride();
+            src.mBufferInfo_.iHeightStride_ = src_buffer->GetHeightStride();
+            src.mBufferInfo_.uBufferId_     = src_buffer->GetBufferId();
+            src.mBufferInfo_.iSize_         = src_buffer->GetSize();
+
+            src.mRefreshInfo_               = refresh_info;
+
+            src.mCrop_.iLeft_               = input_image.x;
+            src.mCrop_.iTop_                = input_image.y;
+            src.mCrop_.iRight_              = input_image.x + input_image.crop_w;
+            src.mCrop_.iBottom_             = input_image.y + input_image.crop_h;
+
+            if (input_image.afbc)
+            {
+                src.mBufferInfo_.uMask_ = EBookBufferMask::EB_AFBC_FORMATE;
+            }
+
         }
 
         // 6. Commit
