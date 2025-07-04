@@ -16,7 +16,7 @@
 //
 //////////////////////////////////////////////////////////////////////////
 //
-// Last update on 2025-05-28 for SDK version v0.12.2
+// Last update on 2025-07-04 for SDK version v0.13.0
 
 #ifndef _RKCFA_API_H_
 #define _RKCFA_API_H_
@@ -30,30 +30,48 @@
 extern "C" {
 #endif
 
-// #define RKCFA_FLAG_MANUL_PREV_FRAME_INFO     0x10   /* the previous frame info is manually provided */
+#define RKCFA_API_VERSION_HEX   0x000D00FF  //0xjjnnvvtt: jj-major, nn-minor, vv-revision, tt-patch(FF means a release version)
+#define RKCFA_API_VERSION_STR   "0.13.0"
 
 /* forward declaration */
 typedef void *rkcfa_context;
 
 /* the CFA target platforms, for different screen & size */
-typedef enum _rkcfa_platform
+typedef enum _rkcfa_platform    /* DEPRECATED since v0.13.0! use '_rkcfa_pattern' instead! */
 {
     /* grayscale screen */
-    RKCFA_PLAT_COMMON   = 0,    /* grayscale */
-    RKCFA_PLAT_ED060KH6 = 0,    /* use 'RKCFA_PLAT_COMMON' instead */
+    RKCFA_PLAT_COMMON   = 0,    /* RKCFA_PATTERN_GRAY */
+    RKCFA_PLAT_ED060KH6 = 0,    /* RKCFA_PATTERN_GRAY */
     /* color screens */
-    RKCFA_PLAT_EC060KC1 = 1,    /* OK, 3x3 rgb pattern */
+    RKCFA_PLAT_EC060KC1 = 1,    /* RKCFA_PATTERN_3X3_RGBGBRBRG */
     RKCFA_PLAT_EC060KH3 = 2,    /* TBD, 2x6 rgb pattern */
     RKCFA_PLAT_EC060KH4 = 3,    /* TBD, 2x6 rgb pattern */
-    RKCFA_PLAT_EC070KC1 = 4,    /* OK, 3x3 rgb pattern */
-    RKCFA_PLAT_EC078KH3 = 5,    /* OK, 2x6 rgb pattern */
-    RKCFA_PLAT_EC078KH6 = 6,    /* OK, 3x3 rgb pattern */
-    RKCFA_PLAT_EC103KH3 = 7,    /* OK, 3x3 rgb pattern */
+    RKCFA_PLAT_EC070KC1 = 4,    /* RKCFA_PATTERN_3X3_GBRBRGRGB */
+    RKCFA_PLAT_EC078KH3 = 5,    /* RKCFA_PATTERN_2x6_GBBRRGRRGGBB */
+    RKCFA_PLAT_EC078KH6 = 6,    /* RKCFA_PATTERN_3X3_GBRBRGRGB */
+    RKCFA_PLAT_EC103KH3 = 7,    /* RKCFA_PATTERN_3x3_RBGGRBBGR */
     RKCFA_PLAT_RESERVED = 8,    /* reserved */
-    RKCFA_PLAT_OPM103E5 = 9,    /* OK, 2x2 rgbw pattern */
-    RKCFA_PLAT_OPM133C1 = 10,   /* OK, 2x2 rgbw pattern */
+    RKCFA_PLAT_OPM103E5 = 9,    /* RKCFA_PATTERN_2x2_BWGR */
+    RKCFA_PLAT_OPM133C1 = 10,   /* RKCFA_PATTERN_2x2_BWGR */
     RKCFA_PLAT_MAX              /* DO NOT USE THIS ITEM! */
-} rkcfa_platform;
+} rkcfa_platform; /* DEPRECATED since v0.13.0! */
+
+/* the CFA target platforms, for different screen & size */
+typedef enum _rkcfa_pattern
+{
+    /* grayscale screen */
+    RKCFA_PATTERN_GRAY  = 0x0000,           /* grayscale */
+    /* color screens */
+    RKCFA_PATTERN_3X3_RGBGBRBRG = 0x1000,   /* 3x3 CFA pattern: RGB; GBR; BRG */
+    RKCFA_PATTERN_3X3_GBRBRGRGB,            /* 3x3 CFA pattern: GBR; BRG; RGB */
+    RKCFA_PATTERN_3x3_RBGGRBBGR,            /* 3x3 CFA pattern: RBG; GRB; BGR */
+
+    RKCFA_PATTERN_2x2_BWGR = 0x2000,        /* 2x2 CFA pattern: BW; GR */
+    RKCFA_PATTERN_2x2_RGWB,                 /* 2x2 CFA pattern: RG; WB */
+
+    RKCFA_PATTERN_2x6_GBBRRGRRGGBB = 0x3000,/* 2x6 CFA pattern: GBBRRG; RRGGBB */
+    RKCFA_PATTERN_UNKNOWN = 0xFFFFFFFF,     /* unknown pattern */
+} rkcfa_pattern;
 
 /* the CFA types */
 typedef enum _rkcfa_type
@@ -77,8 +95,11 @@ typedef enum _rkcfa_img_fmt {
     // RESERVED_TYPE_8 = 8,     /* reserved */
     // RESERVED_TYPE_9 = 9,     /* reserved */
     RKCFA_FMT_GRAY     = 10,    /* 8bit grayscale */
-    RKCFA_FMT_PATTERN  = 11,    /* 8bit pattern color */
-    RKCFA_FMT_MAX               /* DO NOT USE THIS ITEM! */
+    RKCFA_FMT_Y8       = 11,    /* 4bit-data(MSB) + 4bit-zero-padding(LSB) for each pixel */
+    RKCFA_FMT_Y4       = 12,    /* (TODO) 8bit-data-packed for each 2 pixels */
+    RKCFA_FMT_Y1       = 13,    /* (TODO) 8bit-data-packed for each 8 pixels */
+    RKCFA_FMT_MAX,              /* DO NOT USE THIS ITEM! */
+    RKCFA_FMT_PATTERN  = RKCFA_FMT_Y8,  /* DEPRECATED since v0.13.0! use 'RKCFA_FMT_Y8' instead! */
 } rkcfa_img_fmt;
 
 /* the ROI info */
@@ -112,11 +133,11 @@ typedef struct _rkcfa_proc_params
     int32_t         nDstBufFdIdx;       // the buffer index (unique identifier) for hardware output buffer
 
     // type & flags
-    rkcfa_platform  ePlatform;          // target hardware platform
+    rkcfa_platform  ePlatform;          // DEPRECATED since v0.13.0! use 'eCfaPattern' instead!
     rkcfa_type      eAlgoType;          // CFA algorithm type
-    rkcfa_img_fmt   eImgFormat;         // input image format, one of the RGB family
+    rkcfa_img_fmt   eImgFormat;         // input image format
     uint32_t        bDither;            // with dither ON or OFF, only valid when rkcfa_type is DEFAULT or REGAL
-    uint32_t        nColorDepth;        // DEPRECATED, use 'nStretchBlack' & 'nStretchWhite' instead
+    uint32_t        nColorDepth;        // DEPRECATED since v0.10.0! use 'nStretchBlack' & 'nStretchWhite' instead!
     uint32_t        nContrastGain;      // contrast gain,   range: [0, 128], default: 64
     uint32_t        nSaturationGain;    // saturation gain, range: [0, 128], default: 64
     uint32_t        nLuminanceGain;     // luminance gain,  range: [0, 128], default: 64
@@ -135,8 +156,8 @@ typedef struct _rkcfa_proc_params
     // other configs
     uint32_t        bForceRunWithCpu;   // flag to force run with CPU (please enbale this flag when the ROI area is small)
     uint32_t        bDeFalseColor4Gray; // remove falsecolor effect when showing gray image on color screen
-    uint32_t        nA2CompLevel;       // compensation level for A2 type, range: [0, 128], default: 64
-    uint32_t        nA2AlgoType;        // range: {[0,2], [10,12] [20,24]} default: 0
+    uint32_t        nA2CompLevel;       // compensation level for A2 type, range: [0, 64], default: 16
+    uint32_t        nA2AlgoType;        // range: {[0,2], [10,12] [20,24]} default: 1
     uint32_t        nSharpenGain;       // sharpen gain, range: [0, 128], default: 32
 
     /* new in v0.9.0 */
@@ -155,7 +176,7 @@ typedef struct _rkcfa_proc_params
     uint32_t        nCurrC2pHgtStride;  // unit: pixel
 
     /* new in v0.10.0 */
-    uint32_t        bA2Modulate;        // switch modulate ON or OFF for A2 type, default: 1
+    uint32_t        bA2Modulate;        // switch modulate ON or OFF for A2 type, range: [0, 7], default: 1
     uint32_t        nStretchBlack;      // stretch black level, range: [0, 127], default: 0
     uint32_t        nStretchWhite;      // stretch white level, range: [128, 255], default: 255
 
@@ -165,6 +186,10 @@ typedef struct _rkcfa_proc_params
     /* new in v0.12.0 */
     uint32_t        eDisplayMode;       // display update mode, range: [0, 23], default: 7
     uint32_t        bContrastEqual;     // switch contrast equalization ON or OFF, default: 0. (ONLY for `RKCFA_PLAT_COMMON`)
+
+    /* new in v0.13.0 */
+    rkcfa_pattern   eCfaPattern;        // pattern tye of the color filter array
+    rkcfa_img_fmt   eOutFormat;         // output image format, default: RKCFA_FMT_Y8
 
     uint32_t        aReserved[8];       // reserved data, for future use
 } rkcfa_proc_params;
@@ -218,9 +243,9 @@ int rkcfa_get_version(int strLength, char *pVersionStr);
  *  - set 'nColorDepth/nContrastGain/nSaturationGain/nLuminanceGain/nSharpenGain' to '64/64/64/64/32'.
  *  - set 'nStretchBlack/nStretchWhite' to '0/255'.
  *  - set 'bDither/nRegalType' to '1/5'.
- *  - set 'nA2AlgoType/nA2CompLevel/bA2Modulate' to '0/64/1'.
+ *  - set 'nA2AlgoType/nA2CompLevel/bA2Modulate' to '1/16/1'.
  *  - set 'bForceRunWithCpu/bDeFalseColor4Gray' to '0/0'.
- *  - set 'eDisplayMode/bContrastEqual' to '7/0'.
+ *  - set 'eDisplayMode/bContrastEqual/eOutFormat' to '7/0/11'.
  */
 int rkcfa_reset_params(rkcfa_proc_params *pProcParam);
 
