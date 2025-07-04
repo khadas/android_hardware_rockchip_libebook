@@ -126,14 +126,6 @@ int EBookCvtCommit::Init(void)
 	ioctl(ebc_fd, EBC_GET_SUPPORT_REGAL, &ebc_support_regal);
 	ioctl(ebc_fd, EBC_GET_NORMAL_REPAIR, &normal_support_repair);
 
-	int output_format = ebc_buf_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12;
-	for (int i = 0; i < MaxRgaBuffers; i ++) {
-		if (AllocRgaBuffer(rgaBuffer_infos[i].fb_rga, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, output_format)) {
-			EB_ALOGE("Failed to allocate rga buffer with size %dx%d", ebc_buf_info.width, ebc_buf_info.height);
-			return -1;
-		}
-	}
-
 	//init rkcfa
 	ret = rkcfa_init(&rkcfa_ctx);
 	if (ret) {
@@ -148,53 +140,17 @@ int EBookCvtCommit::Init(void)
 		return -1;
 	}
 
-	if (ebc_buf_info.panel_color) {
-		rkcfa_para.ePlatform = (rkcfa_platform)ebc_buf_info.panel_color;  // target hardware platform
-		rkcfa_para.eAlgoType = RKCFA_TYPE_DEFAULT;  // CFA algorithm type
-		rkcfa_para.eImgFormat = RKCFA_FMT_RGBA8888;  // input image format, one of the RGB family
-		rkcfa_para.nImgWid = ebc_buf_info.width;  // unit: pixel
-		rkcfa_para.nImgHgt = ebc_buf_info.height;  // unit: pixel
-		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 4;  // unit: byte,  x4 for RGBA8888 buffer
-		rkcfa_para.nSrcHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the input buffer in this case
-		rkcfa_para.nDstWidStride = ebc_buf_info.width * 1;  // unit: byte,  x1 for gray buffer
-		rkcfa_para.nDstHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the output buffer in this case
-		rkcfa_para.nPrevWidStride = ebc_buf_info.width;
-		rkcfa_para.nPrevHgtStride = ebc_buf_info.height;
-		rkcfa_para.nPrevC2pWidStride = ebc_buf_info.width;
-		rkcfa_para.nPrevC2pHgtStride = ebc_buf_info.height;
-		rkcfa_para.nCurrC2pWidStride = ebc_buf_info.width;
-		rkcfa_para.nCurrC2pHgtStride = ebc_buf_info.height;
-		rkcfa_para.bDither = 0;  // with dither ON or OFF
-		rkcfa_para.bA2Modulate = 1; // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
-		rkcfa_para.nStretchBlack = 31; // stretch black level, range: [0, 127], default: 31
-		rkcfa_para.nStretchWhite = 224; // stretch white level, range: [128, 255], default: 224
-		rkcfa_para.nContrastGain = 64;  // contrast gain,   range: [0, 128], default: 64
-		rkcfa_para.nSaturationGain = 64;  // saturation gain, range: [0, 128], default: 64
-		rkcfa_para.nLuminanceGain = 64;  // luminance gain,  range: [0, 128], default: 64
-	} else {
-		rkcfa_para.ePlatform = RKCFA_PLAT_COMMON;  // target hardware platform
-		rkcfa_para.eAlgoType = RKCFA_TYPE_A2;  // CFA algorithm type
-		rkcfa_para.eImgFormat = RKCFA_FMT_GRAY;  // input image format, one of the RGB family
-		rkcfa_para.nImgWid = ebc_buf_info.width;  // unit: pixel
-		rkcfa_para.nImgHgt = ebc_buf_info.height;  // unit: pixel
-		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 1;  // unit: byte,  x4 for RGBA8888 buffer
-		rkcfa_para.nSrcHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the input buffer in this case
-		rkcfa_para.nDstWidStride = ebc_buf_info.width * 1;  // unit: byte,  x1 for gray buffer
-		rkcfa_para.nDstHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the output buffer in this case
-		rkcfa_para.nPrevWidStride = ebc_buf_info.width;
-		rkcfa_para.nPrevHgtStride = ebc_buf_info.height;
-		rkcfa_para.nPrevC2pWidStride = ebc_buf_info.width;
-		rkcfa_para.nPrevC2pHgtStride = ebc_buf_info.height;
-		rkcfa_para.nCurrC2pWidStride = ebc_buf_info.width;
-		rkcfa_para.nCurrC2pHgtStride = ebc_buf_info.height;
-		rkcfa_para.bDither = 0;  // with dither ON or OFF
-		rkcfa_para.bA2Modulate = 1; // switch modulate ON or OFF for A2 type, solving regular pseudo-textures, default: ON
-		rkcfa_para.nStretchBlack = 31; // stretch black level, range: [0, 127], default: 31
-		rkcfa_para.nStretchWhite = 224; // stretch white level, range: [128, 255], default: 224
-		rkcfa_para.nContrastGain = 64;  // contrast gain,   range: [0, 128], default: 64
-		rkcfa_para.nSaturationGain = 64;  // saturation gain, range: [0, 128], default: 64
-		rkcfa_para.nLuminanceGain = 64;  // luminance gain,  range: [0, 128], default: 64
-	}
+	// rkcfa invariant parameters
+	rkcfa_para.nImgWid = ebc_buf_info.width;  // unit: pixel
+	rkcfa_para.nImgHgt = ebc_buf_info.height;  // unit: pixel
+	rkcfa_para.nDstWidStride = ebc_buf_info.width * 1;  // unit: byte,  x1 for gray buffer
+	rkcfa_para.nDstHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the output buffer in this case
+	rkcfa_para.nPrevWidStride = ebc_buf_info.width;
+	rkcfa_para.nPrevHgtStride = ebc_buf_info.height;
+	rkcfa_para.nPrevC2pWidStride = ebc_buf_info.width;
+	rkcfa_para.nPrevC2pHgtStride = ebc_buf_info.height;
+	rkcfa_para.nCurrC2pWidStride = ebc_buf_info.width;
+	rkcfa_para.nCurrC2pHgtStride = ebc_buf_info.height;
 
 	return InitWorker();
 }
@@ -426,17 +382,6 @@ int EBookCvtCommit::ConvertByRga(const EBookImageInfo &srcBuffer,
 		dst.color_space_mode = IM_RGB_TO_YUV_BT601_FULL;
 	}
 
-	if (srcBuffer.mAcquireFence_.get() > 0)
-	{
-		int ret = sync_wait(srcBuffer.mAcquireFence_.get(), 1500);
-		if (ret)
-		{
-			EB_ALOGE("Failed to wait for acquire %d/%d 1500ms",
-						srcBuffer.mAcquireFence_.get(), ret);
-			return ret;
-		}
-	}
-
 	IM_STATUS im_state = imcheck(src, dst, src_rect, dst_rect);
 	if (im_state != IM_STATUS_NOERROR)
 		goto ERR_OUT;
@@ -476,18 +421,6 @@ int EBookCvtCommit::SignalFinishFence(std::shared_ptr<EBookBackendContext> abCtx
 	}
 
 	iCurrentTimeline_ = abCtx->iFenceTimeline_;
-
-	// Wait FinishFence
-	if (abCtx->ufCurrentFinishFence_.get() > 0)
-	{
-		ret = sync_wait(abCtx->ufCurrentFinishFence_.get(), 1500);
-		if (ret)
-		{
-			EB_ALOGE("Failed to wait for acquire %d/%d 1500ms",
-						abCtx->ufCurrentFinishFence_.get(), ret);
-			return ret;
-		}
-	}
 
 	return 0;
 }
@@ -1041,6 +974,32 @@ static void rgabuf_sync_end(int fd)
 		EB_ALOGE("sync end for fd-buffer(%d) failed! %s\n",  fd, strerror(errno));
 }
 
+static rkcfa_pattern convert_panel_color_to_rkcfa_pattern(int color)
+{
+	switch (color) {
+	case RKCFA_PLAT_EC060KC1:
+		return RKCFA_PATTERN_3X3_RGBGBRBRG;
+	case RKCFA_PLAT_EC060KH3:
+		return RKCFA_PATTERN_2x6_GBBRRGRRGGBB;
+	case RKCFA_PLAT_EC060KH4:
+		return RKCFA_PATTERN_2x6_GBBRRGRRGGBB;
+	case RKCFA_PLAT_EC070KC1:
+		return RKCFA_PATTERN_3X3_GBRBRGRGB;
+	case RKCFA_PLAT_EC078KH3:
+		return RKCFA_PATTERN_2x6_GBBRRGRRGGBB;
+	case RKCFA_PLAT_EC078KH6:
+		return RKCFA_PATTERN_3X3_GBRBRGRGB;
+	case RKCFA_PLAT_EC103KH3:
+		return RKCFA_PATTERN_3x3_RBGGRBBGR;
+	case RKCFA_PLAT_OPM103E5:
+		return RKCFA_PATTERN_2x2_BWGR;
+	case RKCFA_PLAT_OPM133C1:
+		return RKCFA_PATTERN_2x2_BWGR;
+	default:
+		return (rkcfa_pattern)color;
+	}
+}
+
 void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 {
 	char value[PROPERTY_VALUE_MAX];
@@ -1444,7 +1403,7 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	GetC2pBufUseCfaFd(c2p_next_buf, gray16_fd);
 
 	rkcfa_para.eAlgoType = rgaBuffer_info.eRkcfaAlgoType;
-	rkcfa_para.ePlatform = (rkcfa_platform)rgaBuffer_info.panel_color;
+	rkcfa_para.eCfaPattern = convert_panel_color_to_rkcfa_pattern(rgaBuffer_info.panel_color);
 	rkcfa_para.eDisplayMode = rgaBuffer_info.mRefreshMode;
 	rkcfa_para.pSrcBuffer = (unsigned char *)rgaBuffer_info.fb_vir;
 	rkcfa_para.nSrcBufFd = rgaBuffer_info.fb_fd;
@@ -1469,11 +1428,13 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	if (rgaBuffer_info.panel_color == 0) {
 		rkcfa_para.eImgFormat = RKCFA_FMT_GRAY;  // input image format, one of the RGB family
 		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 1;  // unit: byte,  x4 for RGBA8888 buffer
+		rkcfa_para.nSrcHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the input buffer in this case
 		property_get("persist.ebook.contequal", value, "0");
 		rkcfa_para.bContrastEqual = atoi(value);  // contrast equal dis/enable, range: [0, 1], default: 0
 	} else {
 		rkcfa_para.eImgFormat = RKCFA_FMT_RGBA8888;  // input image format, one of the RGB family
 		rkcfa_para.nSrcWidStride = ebc_buf_info.width * 4;  // unit: byte,  x4 for RGBA8888 buffer
+		rkcfa_para.nSrcHgtStride = ebc_buf_info.height;  // unit: pixel, no padding on the input buffer in this case
 		property_get("persist.ebook.defalsecolor", value, "0");
 		rkcfa_para.bDeFalseColor4Gray = atoi(value);  // remove falsecolor effect, 0: disable, 1: enable, default: 0
 	}
