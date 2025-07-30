@@ -143,8 +143,6 @@ private:
 	int update_fullmode_num(void);
 	int reduce_fullmode_num(void);
 	int clear_fullmode_num(void);
-	int update_full_refresh_width(void);
-	int update_full_refresh_type(void);
 	int update_force_temperature(void);
 	int update_enable_waveform_fix(void);
 	int set_force_full_use_regal(void);
@@ -165,6 +163,7 @@ private:
 	int SetEbookMode(rgaBuffer_info_t &rgaBuffer_info);
 	int update_bw_repair(void);
 	int update_diff_percent(void);
+	int check_transition_rendering(void);
 	int CreateC2pBuf(c2p_buf_info_t &c2p_buf, int cfa_fd);
 	int GetC2pBufUseCfaFd(c2p_buf_info_t &c2p_buf, int cfa_fd);
 
@@ -189,7 +188,8 @@ private:
 	struct ebc_buf_info_t ebc_buf_info;
 	struct ebc_buf_info_t commit_buf_info;
 	EBookMode gLastEpdMode = EPD_PART_GC16;
-	int full_refresh_width = -1;
+	int transition_type = 0;
+	int transition_step = -1;
 	bool clear_a2comp = true;
 	int waiting_time = -1; //ms
 	int force_temperature = -1;

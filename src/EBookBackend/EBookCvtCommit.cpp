@@ -631,31 +631,6 @@ int EBookCvtCommit::update_bw_repair(void)
 	return 0;
 }
 
-int EBookCvtCommit::update_full_refresh_width(void)
-{
-	char value_str[PROPERTY_VALUE_MAX];
-	property_get("sys.ebook.full_refresh_width", value_str, "-1");
-	int value = atoi(value_str);
-	if (value < 0)
-		value = ebc_buf_info.width;
-	if (full_refresh_width != value) {
-		ioctl(ebc_fd, EBC_SET_FULL_REFRESH_WIDTH, &value);
-		full_refresh_width = value;
-	}
-
-	return 0;
-}
-
-int EBookCvtCommit::update_full_refresh_type(void)
-{
-	char value_str[PROPERTY_VALUE_MAX];
-	property_get("sys.ebook.full_refresh_type", value_str, "0");
-	int value = atoi(value_str);
-	ioctl(ebc_fd, EBC_SET_FULL_REFRESH_TYPE, &value);
-
-	return 0;
-}
-
 int EBookCvtCommit::update_diff_percent(void)
 {
 	char value[PROPERTY_VALUE_MAX];
@@ -841,6 +816,35 @@ bool EBookCvtCommit::update_commit_white_frame(EBOOK_POWER_STATE mEbookPowerStat
 	return commit;
 }
 
+int EBookCvtCommit::check_transition_rendering(void)
+{
+	char value_str[PROPERTY_VALUE_MAX];
+	int is_transition_enable, value;
+
+	property_get("sys.ebook.transition_enable", value_str, "0");
+	is_transition_enable = atoi(value_str);
+
+	property_get("sys.ebook.transition_type", value_str, "0");
+	value = atoi(value_str);
+	if (!is_transition_enable || value < 0)
+		value = 0;
+	if (transition_type != value) {
+		ioctl(ebc_fd, EBC_SET_FULL_REFRESH_TYPE, &value);
+		transition_type = value;
+	}
+
+	property_get("sys.ebook.transition_step", value_str, "-1");
+	value = atoi(value_str);
+	if (!is_transition_enable || value < 0)
+		value = ebc_buf_info.width;
+	if (transition_step != value) {
+		ioctl(ebc_fd, EBC_SET_FULL_REFRESH_WIDTH, &value);
+		transition_step = value;
+	}
+
+	return is_transition_enable;
+}
+
 bool EBookCvtCommit::EBookDropPrevBuffer(void) {
 	if (ioctl(ebc_fd, EBC_DROP_PREV_BUFFER, NULL)) {
 		EB_ALOGD_IF("regal: drop prev kernel dsp buf failed\n");
@@ -939,15 +943,6 @@ static int check_diff(uint64_t *new_buffer, uint64_t *old_buffer, int check_size
 	}
 
 	return 0;
-}
-
-static int isTransitionRendering(void)
-{
-	char value[PROPERTY_VALUE_MAX];
-
-	property_get("sys.ebook.transition_rendering", value, "0");
-
-	return atoi(value);
 }
 
 /* sync start before CPU access (device_to_cpu) */
@@ -1303,8 +1298,7 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 		rgaBuffer_info.mRefreshMode = EPD_POWER_OFF;
 	} else if (mEbookPowerState == EBOOK_SUSPENDED || mEbookPowerState == EBOOK_POWEROFF) { // 休眠后或关机后
 		rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
-	} else if (rgaBuffer_info.mRefreshInfo.bOnceFullRefresh_ || update_bw_repair() ||
-		   isTransitionRendering() || update_fullmode_num()) {// 单次全刷
+	} else if (rgaBuffer_info.mRefreshInfo.bOnceFullRefresh_ || update_bw_repair() || update_fullmode_num()) {// 单次全刷
 		rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
 	} else {
 		rgaBuffer_info.mRefreshMode = rgaBuffer_info.mRefreshInfo.mRefreshMode_;
@@ -1312,8 +1306,7 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 	EB_ALOGD_IF("mRefreshMode = %d\n", rgaBuffer_info.mRefreshMode);
 
 	if (rgaBuffer_info.mRefreshMode == EPD_FORCE_FULL) {
-		update_full_refresh_type();
-		update_full_refresh_width();
+		check_transition_rendering();
 		clear_fullmode_num();
 	}
 	update_force_temperature();
@@ -1457,8 +1450,6 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	rkcfa_para.nRegalType = atoi(value); // regal algorithm type
 	property_get("persist.ebook.gray256_enable", value, "0");
 	rkcfa_para.bDither = atoi(value); // do dither on regal or normal
-	property_get("persist.ebook.normal_support_regal", value, "1");
-	int normal_support_regal = atoi(value);
 
 	// 色彩拉伸属性，是否拉伸建议按是否抖动差异配置
 	if (rkcfa_para.eAlgoType == RKCFA_TYPE_A2) {
