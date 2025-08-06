@@ -111,7 +111,7 @@ struct ebc_buf_info_t
     int win_y2;
     int width_mm;
     int height_mm;
-    int dropable; // 0: can be drop; 1: can't be drop
+    int undroppable; // 0: can be drop; 1: can't be drop
     char tid_name[16];
     int dma_buf_fd;
 };

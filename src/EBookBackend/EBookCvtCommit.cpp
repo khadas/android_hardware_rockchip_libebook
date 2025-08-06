@@ -218,7 +218,7 @@ void EBookCvtCommit::Queue(std::shared_ptr<EBookBackendContext> abCtx)
 		commit_buf_info.win_y1 = 0;
 		commit_buf_info.win_y2 = ebc_buf_info.height;
 		commit_buf_info.epd_mode = EPD_RESET;
-		commit_buf_info.dropable = 1;
+		commit_buf_info.undroppable = 1;
 
 		if (ioctl(ebc_fd, EBC_SEND_BUFFER, &commit_buf_info) != 0) {
 			EB_ALOGE("EBC_SEND_BUFFER failed\n");
@@ -1123,7 +1123,7 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		rgaBuffer_info.bClearA2comp = false;
 	rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_DEFAULT;
 	rgaBuffer_info.drop_prev = 1;
-	rgaBuffer_info.dropable = 1;
+	rgaBuffer_info.undroppable = 0;
 	rgaBuffer_info.bCommitWhiteFrame = false;
 
 	// 无差异时丢帧判断
@@ -1347,7 +1347,7 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 		case EPD_DU:
 		case EPD_DU4:
 			rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_A2;
-			rgaBuffer_info.dropable = 0;
+			rgaBuffer_info.undroppable = 0;
 			if (!is_fast_refresh_mode(gLastEpdMode)) {
 				rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
 				rgaBuffer_info.bClearA2comp = true;
@@ -1356,7 +1356,7 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 		case EPD_FORCE_FULL:
 		case EPD_RESUME:
 			rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-			rgaBuffer_info.dropable = 0;
+			rgaBuffer_info.undroppable = 1;
 			if (is_fast_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_)) {
 				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_A2;
 				rgaBuffer_info.bClearA2comp = true;
@@ -1368,7 +1368,7 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 		case EPD_SUSPEND:
 		case EPD_POWER_OFF:
 			rgaBuffer_info.mRefreshMode = EPD_FORCE_FULL;
-			rgaBuffer_info.dropable = 0;
+			rgaBuffer_info.undroppable = 1;
 			if (ebc_support_regal && set_force_full_use_regal()) {
 				rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_REGAL;
 				rgaBuffer_info.drop_prev = 0;
@@ -1510,7 +1510,7 @@ int EBookCvtCommit::EbcCommitWhiteFrame(rgaBuffer_info_t &rgaBuffer_info)
 	commit_buf_info.win_y1 = 0;
 	commit_buf_info.win_y2 = ebc_buf_info.height;
 	commit_buf_info.epd_mode = EPD_DU4;
-	commit_buf_info.dropable = !rgaBuffer_info.dropable;
+	commit_buf_info.undroppable = rgaBuffer_info.undroppable;
 
 	EB_ALOGD_IF("mode = %d, (x1,x2,y1,y2) = (%d,%d,%d,%d) ", rgaBuffer_info.mRefreshMode,
 			commit_buf_info.win_x1, commit_buf_info.win_x2,
@@ -1559,7 +1559,7 @@ int EBookCvtCommit::EbcCommit(rgaBuffer_info_t &rgaBuffer_info)
 	commit_buf_info.win_y1 = 0;
 	commit_buf_info.win_y2 = ebc_buf_info.height;
 	commit_buf_info.epd_mode = rgaBuffer_info.mRefreshMode;
-	commit_buf_info.dropable = !rgaBuffer_info.dropable;
+	commit_buf_info.undroppable = rgaBuffer_info.undroppable;
 
 	EB_ALOGD_IF("mode = %d, (x1,x2,y1,y2) = (%d,%d,%d,%d) ", rgaBuffer_info.mRefreshMode,
 			commit_buf_info.win_x1, commit_buf_info.win_x2,

@@ -74,7 +74,7 @@ public:
 
 	int diff;
 	int drop_prev;
-	int dropable;
+	int undroppable;
 	EBookMode mRefreshMode; // The actual refresh mode set by the driver
 };
 
