@@ -1349,6 +1349,7 @@ int EBookCvtCommit::SetEbookMode(rgaBuffer_info_t &rgaBuffer_info)
 			rgaBuffer_info.eRkcfaAlgoType = RKCFA_TYPE_A2;
 			rgaBuffer_info.undroppable = 0;
 			if (!is_fast_refresh_mode(gLastEpdMode)) {
+				rgaBuffer_info.undroppable = 1;
 				rgaBuffer_info.mRefreshMode = EPD_PART_GLR16;
 				rgaBuffer_info.bClearA2comp = true;
 			}

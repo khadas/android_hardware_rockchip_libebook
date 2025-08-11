@@ -18,7 +18,7 @@
 
 #define EBOOK_VERSION_MAJOR    2
 #define EBOOK_VERSION_MINOR    2
-#define EBOOK_VERSION_REVISION 5
+#define EBOOK_VERSION_REVISION 6
 #define EBOOK_VERSION_SUFFIX   ""
 
 // #define EBOOK_CORE_VERSION                                   \
