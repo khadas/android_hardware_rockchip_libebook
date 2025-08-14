@@ -38,6 +38,9 @@ enum rga_buffer_state {
 class rgaBuffer_info_t {
 public:
 	int Lock() {
+		if (!fb_rga)
+			return -1;
+
 		fb_fd = fb_rga->GetFd();
 		int ret = fb_rga->Lock(&fb_vir);
 		if (ret || fb_vir == NULL) {
@@ -48,6 +51,9 @@ public:
 		return 0;
 	}
 	int UnLock() {
+		if (!fb_rga)
+			return -1;
+
 		if (fb_vir != NULL) {
 			fb_rga->UnLock(fb_vir);
 			fb_vir = NULL;
@@ -58,13 +64,13 @@ public:
 
 	int index;
 	enum rga_buffer_state state;
-	std::shared_ptr<EBookBuffer> fb_rga;
+	std::shared_ptr<EBookBuffer> fb_rga = NULL;
 	int fb_fd;
-	void *fb_vir;
+	void *fb_vir = NULL;
 
 	long buffer_time_line;
 
-	int panel_color;
+	int panel_color = -1;
 
 	EBookRefreshInfo mRefreshInfo; // The expected refresh info set by the user
 
@@ -135,8 +141,8 @@ private:
 	int ConvertByRga(const EBookImageInfo &srcBuffer,const std::shared_ptr<EBookBuffer> dstBuffer);
 	int DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode, long timeline);
 
-	int Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
-	int Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer);
+	int Abgr8888CopyByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer);
+	int Abgr8888ToNv12ByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer);
 	int ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info);
 	int EbcCommitWhiteFrame(rgaBuffer_info_t &rgaBuffer_info);
 	int EbcCommit(rgaBuffer_info_t &rgaBuffer_info);

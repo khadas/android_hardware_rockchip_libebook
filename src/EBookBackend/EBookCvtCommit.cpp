@@ -542,30 +542,34 @@ OUT:
 	return 0;
 }
 
-int EBookCvtCommit::Abgr8888CopyByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer)
+int EBookCvtCommit::Abgr8888CopyByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer)
 {
 	// ATRACE_CALL();
 
-	if (!dstBuffer || dstBuffer->GetFourccFormat() != DRM_FORMAT_ABGR8888)
-		if (AllocRgaBuffer(dstBuffer, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, DRM_FORMAT_ABGR8888))
+	if (!rgaBuffer_info.fb_rga || rgaBuffer_info.fb_rga->GetFourccFormat() != DRM_FORMAT_ABGR8888) {
+		rgaBuffer_info.UnLock();
+		if (AllocRgaBuffer(rgaBuffer_info.fb_rga, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, DRM_FORMAT_ABGR8888))
 			return -1;
+	}
 
-	int ret = ConvertByRga(srcBuffer, dstBuffer);
+	int ret = ConvertByRga(srcBuffer, rgaBuffer_info.fb_rga);
 	if (ret)
 		return ret;
 
 	return 0;
 }
 
-int EBookCvtCommit::Abgr8888ToNv12ByRga(std::shared_ptr<EBookBuffer> &dstBuffer, const EBookImageInfo &srcBuffer)
+int EBookCvtCommit::Abgr8888ToNv12ByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer)
 {
 	// ATRACE_CALL();
 
-	if (!dstBuffer || dstBuffer->GetFourccFormat() != DRM_FORMAT_NV12)
-		if (AllocRgaBuffer(dstBuffer, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, DRM_FORMAT_NV12))
+	if (!rgaBuffer_info.fb_rga || rgaBuffer_info.fb_rga->GetFourccFormat() != DRM_FORMAT_NV12) {
+		rgaBuffer_info.UnLock();
+		if (AllocRgaBuffer(rgaBuffer_info.fb_rga, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, DRM_FORMAT_NV12))
 			return -1;
+	}
 
-	int ret = ConvertByRga(srcBuffer, dstBuffer);
+	int ret = ConvertByRga(srcBuffer, rgaBuffer_info.fb_rga);
 	if (ret)
 		return ret;
 
@@ -1033,7 +1037,7 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 	}
 
 	if (!rgaBuffer_info.panel_color) { // convert from ABGR8888 to NV12
-		ret = Abgr8888ToNv12ByRga(rgaBuffer_info.fb_rga, srcBuffer);
+		ret = Abgr8888ToNv12ByRga(rgaBuffer_info, srcBuffer);
 		if (ret) {
 			EB_ALOGE("Failed to prepare rga buffer for RGA rotate %d", ret);
 			goto out;
@@ -1042,7 +1046,7 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 			.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height},
 			-1, buffer_time_line);
 	} else { // copy ABGR8888
-		ret = Abgr8888CopyByRga(rgaBuffer_info.fb_rga, srcBuffer);
+		ret = Abgr8888CopyByRga(rgaBuffer_info, srcBuffer);
 		if (ret) {
 			EB_ALOGE("Failed to prepare rga buffer for RGA rotate %d", ret);
 			goto out;
@@ -1066,7 +1070,7 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	static bool last_once_full_refresh = false;
 	int ret;
 	int check_size = 0;
-	int diff = 1;
+	int diff = 2;
 	int wait_ret = 0;
 	int drop_method = 0;
 	bool first_fetch_buffer = false;
@@ -1127,15 +1131,17 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	rgaBuffer_info.bCommitWhiteFrame = false;
 
 	// 无差异时丢帧判断
-	if (rgaBuffer_info.panel_color)
-		check_size = ebc_buf_info.width * ebc_buf_info.height * 4;
-	else
-		check_size = ebc_buf_info.width * ebc_buf_info.height;
-	if (rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL) {
-		if (is_normal_or_regal_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_))
-			diff = check_diff_percent((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, update_diff_percent(), check_size);
+	if (last_rgaBuffer_info.panel_color == rgaBuffer_info.panel_color) {
+		if (rgaBuffer_info.panel_color)
+			check_size = ebc_buf_info.width * ebc_buf_info.height * 4;
 		else
-			diff = check_diff((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, check_size);
+			check_size = ebc_buf_info.width * ebc_buf_info.height;
+		if (rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL) {
+			if (is_normal_or_regal_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_))
+				diff = check_diff_percent((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, update_diff_percent(), check_size);
+			else
+				diff = check_diff((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, check_size);
+		}
 	}
 	if (!diff && // 当前帧与上一帧相同
 	    !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo) && // 不是不可丢帧
