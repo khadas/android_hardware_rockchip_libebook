@@ -34,6 +34,7 @@
 
 #include <sys/ioctl.h>
 #include <fcntl.h>
+#include <arm_neon.h>
 
 #define HAL_PRIORITY_URGENT_DISPLAY (-8)
 
@@ -909,21 +910,70 @@ int EBookCvtCommit::GetC2pBufUseCfaFd(c2p_buf_info_t &c2p_buf, int cfa_fd)
 	return ret;
 }
 
-static int  check_diff_percent(uint64_t *new_buffer, uint64_t *old_buffer, int percent, int check_size)
+static int  check_diff_percent(const uint8_t *p1, const uint8_t *p2, int percent, size_t remaining)
 {
-	int i, vaild_size;
-	uint64_t new_buffer_temp;
-	uint64_t old_buffer_temp;
-	int diff_count =0;
+	size_t diff_count = 0;
+	size_t threshold  = (remaining * percent) / 100;
 
-	vaild_size = (check_size * percent) / 800;
-	for (i = 0; i < check_size / 8; i++) {
-		new_buffer_temp = *new_buffer++;
-		old_buffer_temp = *old_buffer++;
-		if (new_buffer_temp ^ old_buffer_temp)
+	if (remaining >= 128) {
+		__builtin_prefetch(p1 + 64, 0, 0);
+		__builtin_prefetch(p2 + 64, 0, 0);
+	}
+
+	while (remaining >= 64) {
+		uint8x16_t xor0 = veorq_u8(vld1q_u8(p1), vld1q_u8(p2));
+		uint8x16_t xor1 = veorq_u8(vld1q_u8(p1 + 16), vld1q_u8(p2 + 16));
+		uint8x16_t xor2 = veorq_u8(vld1q_u8(p1 + 32), vld1q_u8(p2 + 32));
+		uint8x16_t xor3 = veorq_u8(vld1q_u8(p1 + 48), vld1q_u8(p2 + 48));
+
+		uint8x16_t combined = vorrq_u8(vorrq_u8(xor0, xor1), vorrq_u8(xor2, xor3));
+
+		p1 += 64;
+		p2 += 64;
+		remaining -= 64;
+
+		if (remaining >= 64) {
+			__builtin_prefetch(p1, 0, 0);
+			__builtin_prefetch(p2, 0, 0);
+		}
+
+		uint64x2_t combined64 = vreinterpretq_u64_u8(combined);
+		if ((vgetq_lane_u64(combined64, 0) | vgetq_lane_u64(combined64, 1)) != 0) {
+			diff_count += 64;
+			if (diff_count > threshold)
+				return 2;
+			else if (diff_count + remaining <= threshold)
+				return 1;
+		}
+	}
+
+	while (remaining >= 16) {
+		uint8x16_t v1 = vld1q_u8(p1);
+		uint8x16_t v2 = vld1q_u8(p2);
+		uint8x16_t xor_val = veorq_u8(v1, v2);
+
+		p1 += 16;
+		p2 += 16;
+		remaining -= 16;
+
+		uint64x2_t cmp64 = vreinterpretq_u64_u8(xor_val);
+		if ((vgetq_lane_u64(cmp64, 0) | vgetq_lane_u64(cmp64, 1)) != 0) {
+			diff_count += 16;
+			if (diff_count > threshold)
+				return 2;
+			else if (diff_count + remaining <= threshold)
+				return 1;
+		}
+	}
+
+	while (remaining > 0) {
+		if (*p1 != *p2) {
 			diff_count++;
-		if (diff_count > vaild_size)
-			return 2;
+			break;
+		}
+		p1++;
+		p2++;
+		remaining--;
 	}
 
 	if (diff_count > 0)
@@ -932,18 +982,60 @@ static int  check_diff_percent(uint64_t *new_buffer, uint64_t *old_buffer, int p
 	return 0;
 }
 
-static int check_diff(uint64_t *new_buffer, uint64_t *old_buffer, int check_size)
+static int check_diff(const uint8_t *p1, const uint8_t *p2, size_t remaining)
 {
-	int i;
-	uint64_t new_buffer_temp;
-	uint64_t old_buffer_temp;
-	int diff_count =0;
+	if (remaining >= 128) {
+		__builtin_prefetch(p1 + 64, 0, 0);
+		__builtin_prefetch(p2 + 64, 0, 0);
+	}
 
-	for (i = 0; i < check_size / 8; i++) {
-		new_buffer_temp = *new_buffer++;
-		old_buffer_temp = *old_buffer++;
-		if (new_buffer_temp ^ old_buffer_temp)
+	while (remaining >= 64) {
+		uint8x16_t xor0 = veorq_u8(vld1q_u8(p1), vld1q_u8(p2));
+		uint8x16_t xor1 = veorq_u8(vld1q_u8(p1 + 16), vld1q_u8(p2 + 16));
+		uint8x16_t xor2 = veorq_u8(vld1q_u8(p1 + 32), vld1q_u8(p2 + 32));
+		uint8x16_t xor3 = veorq_u8(vld1q_u8(p1 + 48), vld1q_u8(p2 + 48));
+
+		uint8x16_t combined = vorrq_u8(vorrq_u8(xor0, xor1), vorrq_u8(xor2, xor3));
+
+		p1 += 64;
+		p2 += 64;
+		remaining -= 64;
+
+		if (remaining >= 64) {
+			__builtin_prefetch(p1, 0, 0);
+			__builtin_prefetch(p2, 0, 0);
+		}
+
+		uint64x2_t combined64 = vreinterpretq_u64_u8(combined);
+		if ((vgetq_lane_u64(combined64, 0) | vgetq_lane_u64(combined64, 1)) != 0) {
 			return 1;
+		}
+
+		p1 += 64;
+		p2 += 64;
+		remaining -= 64;
+	}
+
+	while (remaining >= 16) {
+		uint8x16_t v1 = vld1q_u8(p1);
+		uint8x16_t v2 = vld1q_u8(p2);
+		uint8x16_t xor_val = veorq_u8(v1, v2);
+
+		p1 += 16;
+		p2 += 16;
+		remaining -= 16;
+
+		uint64x2_t cmp64 = vreinterpretq_u64_u8(xor_val);
+		if ((vgetq_lane_u64(cmp64, 0) | vgetq_lane_u64(cmp64, 1)) != 0) {
+			return 1;
+		}
+	}
+
+	while (remaining > 0) {
+		if (*p1 != *p2) return 1;
+		p1++;
+		p2++;
+		remaining--;
 	}
 
 	return 0;
@@ -1026,6 +1118,7 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height * 4},
 		-1, buffer_time_line);
 
+	rgaBuffer_info.panel_color = ebc_buf_info.panel_color;
 	if (ebc_buf_info.panel_color) {
 		property_get("persist.vendor.forceblackwhite", value, "0");
 		int forceblackwhite = atoi(value);
@@ -1138,9 +1231,9 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 			check_size = ebc_buf_info.width * ebc_buf_info.height;
 		if (rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL) {
 			if (is_normal_or_regal_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_))
-				diff = check_diff_percent((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, update_diff_percent(), check_size);
+				diff = check_diff_percent((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir, update_diff_percent(), check_size);
 			else
-				diff = check_diff((uint64_t *)rgaBuffer_info.fb_vir, (uint64_t *)last_rgaBuffer_info.fb_vir, check_size);
+				diff = check_diff((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir, check_size);
 		}
 	}
 	if (!diff && // 当前帧与上一帧相同
