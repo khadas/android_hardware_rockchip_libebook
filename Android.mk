@@ -97,6 +97,10 @@ LOCAL_C_INCLUDES := \
   $(LOCAL_PATH)/lib/rga/include \
   $(LOCAL_PATH)/lib/rkcfa/include
 
+ifneq ($(filter rk356x, $(strip $(TARGET_BOARD_PLATFORM))), )
+LOCAL_CPPFLAGS += -DRK356X=1
+endif
+
 LOCAL_MODULE_TAGS := optional
 LOCAL_PROPRIETARY_MODULE := true
 LOCAL_CFLAGS += -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable -Wno-unused-private-field
