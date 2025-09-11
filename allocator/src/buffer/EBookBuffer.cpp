@@ -169,6 +169,7 @@ int EBookBuffer::GetUsage() { return iUsage_; }
 uint32_t EBookBuffer::GetFourccFormat() { return uFourccFormat_; }
 uint64_t EBookBuffer::GetBufferId() { return uBufferId_; }
 EBookUniqueFd EBookBuffer::GetFinishFence() { return dup(iFinishFence_.get()); }
+bool EBookBuffer::GetIsOccupied() { return bIsOccupied_; }
 int EBookBuffer::SetFinishFence(int fence)
 {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -197,6 +198,7 @@ int EBookBuffer::Lock(void** vaddr)
         EB_ALOGE("Id=0x%" PRIx64 " lock fail ret = %d ", uId, ret);
         return ret;
     }
+    bIsOccupied_ = true;
     return 0;
 }
 
@@ -209,6 +211,7 @@ int EBookBuffer::UnLock(void* vaddr)
         EB_ALOGE("Id=0x%" PRIx64 " unlock fail ret = %d ", uId, ret);
         return ret;
     }
+    bIsOccupied_ = false;
     return 0;
 }
 

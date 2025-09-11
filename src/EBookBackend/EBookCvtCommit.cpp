@@ -59,6 +59,9 @@ EBookCvtCommit::EBookCvtCommit()
 	mPtrAbgr8888CacheBQ_(std::make_shared<EBookBufferQueue>(2)),
 	mPtrC2PCacheBQ_(std::make_shared<EBookBufferQueue>(5))
 {
+	for (int i = 0; i < MaxRgaBuffers; i ++) {
+		rgaBuffer_infos[i].index = i;
+	}
 }
 
 EBookCvtCommit::~EBookCvtCommit() {
@@ -69,6 +72,7 @@ EBookCvtCommit::~EBookCvtCommit() {
 	}
 
 	rkcfa_deinit(rkcfa_ctx);
+	pthread_mutex_destroy(&mDumpPropMutex_);
 	Exit();
 }
 
@@ -83,6 +87,12 @@ int EBookCvtCommit::Init(void)
 	timeline_fd_ = ret;
 	iTimeline_ = 0;
 	iCurrentTimeline_ = 0;
+
+	ret = pthread_mutex_init(&mDumpPropMutex_, NULL);
+	if (ret != 0) {
+		EB_ALOGE("Failed to init dump prop mutex %d", ret);
+		return ret;
+	}
 
 	ebc_fd = open("/dev/ebc", O_RDWR, 0);
 	if (ebc_fd < 0) {
@@ -413,8 +423,7 @@ int EBookCvtCommit::SignalFinishFence(std::shared_ptr<EBookBackendContext> abCtx
 				abCtx->mNext_.mBufferInfo_.uBufferId_, abCtx->iFenceTimeline_,
 				iCurrentTimeline_);
 	// Signal Rga FinishFence
-	int ret = sw_sync_timeline_inc(timeline_fd_,
-									abCtx->iFenceTimeline_ - iCurrentTimeline_);
+	int ret = sw_sync_timeline_inc(timeline_fd_, abCtx->iFenceTimeline_ - iCurrentTimeline_);
 	if (ret)
 	{
 		EB_ALOGE("Failed to increment sync timeline %d", ret);
@@ -427,12 +436,12 @@ int EBookCvtCommit::SignalFinishFence(std::shared_ptr<EBookBackendContext> abCtx
 }
 
 static int DumpSurfaceCount[DUMP_LAYER_TYPE_CNT] = {0};
-int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode, long timeline)
+int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode, uint32_t timeline)
 {
 	size_t layer_size = 0;
 	void *buffer = NULL;
 	int layer_width = 0, layer_height = 0;
-	int dump_layer_cnt;
+	int dump_layer_cnt = 0;
 	bool multiframe = false;
 	char data_name[100];
 	char suffix[4];
@@ -440,42 +449,60 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 
 	char pro_value[PROPERTY_VALUE_MAX];
 	property_get("vendor.ebook.dump", pro_value, "0");
-	int value = atoi(pro_value), index = -1, dump_cnt = 0;
-	if (value == 0)
+	int dump_index = atoi(pro_value), index = -1, dump_cnt = 0;
+	if (dump_index == 0)
 		return 0;
 
-	char pro_multiframe[PROPERTY_VALUE_MAX];
-	property_get("vendor.ebook.dump_multiframe", pro_multiframe, "0");
-	if (!strcmp(pro_multiframe, "true"))
+	property_get("vendor.ebook.dump_multiframe", pro_value, "100");
+	if (!strcmp(pro_value, "true"))
 		dump_layer_cnt = 20;
 	else
-		dump_layer_cnt = atoi(pro_multiframe);
+		dump_layer_cnt = atoi(pro_value);
 	if (dump_layer_cnt >= 1)
 		multiframe = true;
 	else
 		dump_layer_cnt = 20;
 
 	for (int i = 0; i < DUMP_LAYER_TYPE_CNT; i++) {
-		if (type & (1 << i) && value & (1 << i)) {
+		if (type & (1 << i) && dump_index & (1 << i)) {
 			index = i;
-			if (DumpSurfaceCount[i] <= 0)
+			if (DumpSurfaceCount[i] <= 0 || DumpSurfaceCount[i] > dump_layer_cnt)
 				DumpSurfaceCount[i] = dump_layer_cnt;
 		} else if (type & (1 << i)) {
 			DumpSurfaceCount[i] = 0;
 		}
 	}
 	if (index < 0) {
-		EB_ALOGD("dump layer type %d not support", value);
+		EB_ALOGD("dump layer type %d not support", dump_index);
 		return -1;
 	}
-	if (DumpSurfaceCount[index] <= 0)
-		goto OUT;
+
 	dump_cnt = dump_layer_cnt - DumpSurfaceCount[index] + 1;
+	if (DumpSurfaceCount[index] <= 0 || dump_cnt < 0)
+		goto OUT;
+
+	system("mkdir -p /data/dump/ && chmod 777 /data/dump/");
+
+	layer_width = buf.width;
+	layer_height = buf.height;
+	switch(buf.format) {
+		case DRM_FORMAT_ABGR8888:
+			strncpy(suffix, "rgb", 4);
+			layer_size = buf.size ? buf.size : layer_width * layer_height * 4;
+			break;
+		case DRM_FORMAT_NV12:
+		case DRM_FORMAT_Y8:
+			strncpy(suffix, "yuv", 4);
+			layer_size = buf.size ? buf.size : layer_width * layer_height;
+			break;
+		default:
+			strncpy(suffix, "bin", 4);
+			layer_size = buf.size ? buf.size : layer_width * layer_height;
+			break;
+	}
 
 	if (buf.buffer) {
 		buffer = buf.buffer;
-		EB_ALOGD("dump surface layer_name: %s, w:%d, h:%d",
-					layer_name, layer_width, layer_height);
 	} else if (buf.mbuffer) {
 		int ret = buf.mbuffer->Lock(&buffer);
 		if (ret) {
@@ -483,7 +510,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 			return -1;
 		}
 	} else if (buf.fd > 0) {
-		buffer = mmap(NULL, buf.size, PROT_READ, MAP_SHARED, buf.fd, 0);
+		buffer = mmap(NULL, layer_size, PROT_READ, MAP_SHARED, buf.fd, 0);
 		if (buffer == MAP_FAILED) {
 			EB_ALOGE("dump surface layer_name: %s, mmap fail", layer_name);
 			return -1;
@@ -492,24 +519,14 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		EB_ALOGE("dump surface layer_name: %s, no buffer", layer_name);
 		return -1;
 	}
-	layer_width = buf.width;
-	layer_height = buf.height;
-	layer_size = buf.size;
 
-	system("mkdir -p /data/dump/ && chmod 777 /data/dump/");
-	if (type == DUMP_Y4 || type == DUMP_Y8)
-		strncpy(suffix, "yuv", 4);
-	else if (type == DUMP_RGBA)
-		strncpy(suffix, "rgb", 4);
-	else
-		strncpy(suffix, "bin", 4);
 	if (!multiframe) {
 		if (mode >= 0)
-			sprintf(data_name,"/data/dump/dmlayer_%s_%d_%ld_%d_%d_%d.%s", layer_name,
-				dump_cnt, timeline, mode, layer_width,layer_height, suffix);
+			sprintf(data_name,"/data/dump/dmlayer_%s_%u_%d_%d_%d_%d.%s", layer_name,
+				timeline, dump_cnt, mode, layer_width,layer_height, suffix);
 		else
-			sprintf(data_name,"/data/dump/dmlayer_%s_%d_%ld_%d_%d.%s", layer_name,
-				dump_cnt, timeline, layer_width, layer_height, suffix);
+			sprintf(data_name,"/data/dump/dmlayer_%s_%u_%d_%d_%d.%s", layer_name,
+				timeline, dump_cnt, layer_width, layer_height, suffix);
 		pfile = fopen(data_name,"wb");
 	} else {
 		sprintf(data_name,"/data/dump/dmlayer_%s_%d_%d.%s", layer_name, layer_width,
@@ -521,8 +538,19 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		}
 	}
 
+	EB_ALOGD("dump surface: %s, w:%d, h:%d, format:0x%x", data_name, layer_width, layer_height, buf.format);
+
 	if(pfile) {
-		fwrite(buffer, layer_size, 1, pfile);
+		if (!multiframe) {
+			fwrite(buffer, layer_size, 1, pfile);
+		} else {
+			fwrite(buffer, layer_size - 4, 1, pfile);
+			uint32_t timelinemark = ((timeline & 0x000000FF) << 24) |
+						((timeline & 0x0000FF00) << 8) |
+						((timeline & 0x00FF0000) >> 8) |
+						((timeline & 0xFF000000) >> 24);
+			fwrite(&timelinemark, 1, 4, pfile);
+		}
 		fflush(pfile);
 		fclose(pfile);
 	} else {
@@ -532,13 +560,18 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 	if (buf.mbuffer)
 		buf.mbuffer->UnLock(buffer);
 	if (buf.fd > 0)
-		munmap(buffer, buf.size);
+		munmap(buffer, layer_size);
 
-OUT:
 	DumpSurfaceCount[index]--;
-	if(DumpSurfaceCount[index] <= 0)
-		snprintf(pro_value, sizeof(pro_value), "%d", value & ~type);
-		property_set("debug.dump", pro_value);
+OUT:
+	if(DumpSurfaceCount[index] <= 0 || dump_cnt < 0) {
+		pthread_mutex_lock(&mDumpPropMutex_);
+		property_get("vendor.ebook.dump", pro_value, "0");
+		dump_index = atoi(pro_value);
+		snprintf(pro_value, sizeof(pro_value), "%d", dump_index & ~type);
+		property_set("vendor.ebook.dump", pro_value);
+		pthread_mutex_unlock(&mDumpPropMutex_);
+	}
 
 	return 0;
 }
@@ -546,6 +579,7 @@ OUT:
 int EBookCvtCommit::Abgr8888CopyByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer)
 {
 	// ATRACE_CALL();
+	rgaBuffer_info.UnLock();
 
 	if (!rgaBuffer_info.fb_rga || rgaBuffer_info.fb_rga->GetFourccFormat() != DRM_FORMAT_ABGR8888) {
 		rgaBuffer_info.UnLock();
@@ -557,20 +591,28 @@ int EBookCvtCommit::Abgr8888CopyByRga(rgaBuffer_info_t &rgaBuffer_info, const EB
 	if (ret)
 		return ret;
 
+	ret = rgaBuffer_info.Lock();
+	if (ret)
+		return ret;
+
 	return 0;
 }
 
 int EBookCvtCommit::Abgr8888ToNv12ByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer)
 {
 	// ATRACE_CALL();
+	rgaBuffer_info.UnLock();
 
 	if (!rgaBuffer_info.fb_rga || rgaBuffer_info.fb_rga->GetFourccFormat() != DRM_FORMAT_NV12) {
-		rgaBuffer_info.UnLock();
 		if (AllocRgaBuffer(rgaBuffer_info.fb_rga, RGA_BUFFER_EBOOK_CACHE, ebc_buf_info.width, ebc_buf_info.height, DRM_FORMAT_NV12))
 			return -1;
 	}
 
 	int ret = ConvertByRga(srcBuffer, rgaBuffer_info.fb_rga);
+	if (ret)
+		return ret;
+
+	ret = rgaBuffer_info.Lock();
 	if (ret)
 		return ret;
 
@@ -910,59 +952,50 @@ int EBookCvtCommit::GetC2pBufUseCfaFd(c2p_buf_info_t &c2p_buf, int cfa_fd)
 	return ret;
 }
 
-static int  check_diff_percent(const uint8_t *p1, const uint8_t *p2, int percent, size_t remaining)
+static int check_diff_percent(const uint8_t *p1, const uint8_t *p2, int percent, size_t remaining)
 {
 	size_t diff_count = 0;
+	size_t total = remaining;
 	size_t threshold  = (remaining * percent) / 100;
-
-	if (remaining >= 128) {
-		__builtin_prefetch(p1 + 64, 0, 0);
-		__builtin_prefetch(p2 + 64, 0, 0);
-	}
+	int result = 0;
 
 	while (remaining >= 64) {
-		uint8x16_t xor0 = veorq_u8(vld1q_u8(p1), vld1q_u8(p2));
-		uint8x16_t xor1 = veorq_u8(vld1q_u8(p1 + 16), vld1q_u8(p2 + 16));
-		uint8x16_t xor2 = veorq_u8(vld1q_u8(p1 + 32), vld1q_u8(p2 + 32));
-		uint8x16_t xor3 = veorq_u8(vld1q_u8(p1 + 48), vld1q_u8(p2 + 48));
-
-		uint8x16_t combined = vorrq_u8(vorrq_u8(xor0, xor1), vorrq_u8(xor2, xor3));
+		uint8x16_t cmp0 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1), vld1q_u8(p2)), 7);
+		uint8x16_t cmp1 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1 + 16), vld1q_u8(p2 + 16)), 7);
+		uint8x16_t cmp2 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1 + 32), vld1q_u8(p2 + 32)), 7);
+		uint8x16_t cmp3 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1 + 48), vld1q_u8(p2 + 48)), 7);
+		uint8x16_t cmp = vaddq_u8(vaddq_u8(cmp0, cmp1), vaddq_u8(cmp2, cmp3));
 
 		p1 += 64;
 		p2 += 64;
 		remaining -= 64;
 
-		if (remaining >= 64) {
-			__builtin_prefetch(p1, 0, 0);
-			__builtin_prefetch(p2, 0, 0);
-		}
-
-		uint64x2_t combined64 = vreinterpretq_u64_u8(combined);
-		if ((vgetq_lane_u64(combined64, 0) | vgetq_lane_u64(combined64, 1)) != 0) {
-			diff_count += 64;
-			if (diff_count > threshold)
-				return 2;
-			else if (diff_count + remaining <= threshold)
-				return 1;
+		uint64x2_t diff = vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(cmp)));
+		diff_count += (64 - (vgetq_lane_u64(diff, 0) + vgetq_lane_u64(diff, 1)));
+		if (diff_count > threshold) {
+			result = 2;
+			goto out;
+		} else if (diff_count > 0 && diff_count + remaining <= threshold) {
+			result = 1;
+			goto out;
 		}
 	}
 
 	while (remaining >= 16) {
-		uint8x16_t v1 = vld1q_u8(p1);
-		uint8x16_t v2 = vld1q_u8(p2);
-		uint8x16_t xor_val = veorq_u8(v1, v2);
+		uint8x16_t cmp = vshrq_n_u8(vceqq_u8(vld1q_u8(p1), vld1q_u8(p2)), 7);
 
 		p1 += 16;
 		p2 += 16;
 		remaining -= 16;
 
-		uint64x2_t cmp64 = vreinterpretq_u64_u8(xor_val);
-		if ((vgetq_lane_u64(cmp64, 0) | vgetq_lane_u64(cmp64, 1)) != 0) {
-			diff_count += 16;
-			if (diff_count > threshold)
-				return 2;
-			else if (diff_count + remaining <= threshold)
-				return 1;
+		uint64x2_t diff = vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(cmp)));
+		diff_count += (16 - (vgetq_lane_u64(diff, 0) + vgetq_lane_u64(diff, 1)));
+		if (diff_count > threshold) {
+			result = 2;
+			goto out;
+		} else if (diff_count > 0 && diff_count + remaining <= threshold) {
+			result = 1;
+			goto out;
 		}
 	}
 
@@ -977,9 +1010,13 @@ static int  check_diff_percent(const uint8_t *p1, const uint8_t *p2, int percent
 	}
 
 	if (diff_count > 0)
-		return 1;
+		result = 1;
 
-	return 0;
+out:
+	EB_ALOGD_IF("threshold = %zu/%zu(%d%%), diff_count = %zu(result = %d)",
+		threshold, total, percent, diff_count, result);
+
+	return result;
 }
 
 static int check_diff(const uint8_t *p1, const uint8_t *p2, size_t remaining)
@@ -1103,7 +1140,8 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 
 	const EBookImageInfo &srcBuffer = abCtx->mNext_;
 	rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
-	rgaBuffer_info.index = rgaBuffer_index;
+
+	rgaBuffer_info.buffer_time_line = buffer_time_line;
 
 	if (rgaBuffer_info.state == RGA_BUFFER_PENDING) {
 		if (!is_non_droppable_frame(rgaBuffer_info.mRefreshInfo)) {
@@ -1114,9 +1152,11 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 		rgaBuffer_info.mRefreshInfo = abCtx->mRefreshInfo_;
 	}
 
-	DumpLayer("rgba", DUMP_RGBA, {.fd = srcBuffer.mBufferInfo_.iFd_, .width = ebc_buf_info.width,
-		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height * 4},
-		-1, buffer_time_line);
+	DumpLayer("src_rgba", DUMP_SRC, {.fd = srcBuffer.mBufferInfo_.iFd_,
+		  .width = srcBuffer.mBufferInfo_.iStride_,
+		  .height = srcBuffer.mBufferInfo_.iHeight_,
+		  .format = srcBuffer.mBufferInfo_.iFormat_},
+		  -1, rgaBuffer_info.buffer_time_line);
 
 	rgaBuffer_info.panel_color = ebc_buf_info.panel_color;
 	if (ebc_buf_info.panel_color) {
@@ -1135,18 +1175,23 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 			EB_ALOGE("Failed to prepare rga buffer for RGA rotate %d", ret);
 			goto out;
 		}
-		DumpLayer("y8", DUMP_Y8, {.mbuffer = rgaBuffer_info.fb_rga, .width = ebc_buf_info.width,
-			.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height},
-			-1, buffer_time_line);
+		DumpLayer("cache_y8", DUMP_CACHE, {.mbuffer = rgaBuffer_info.fb_rga,
+			  .width = rgaBuffer_info.fb_rga->GetStride(),
+			  .height = rgaBuffer_info.fb_rga->GetHeight(),
+			  .format = DRM_FORMAT_NV12},
+			  -1, rgaBuffer_info.buffer_time_line);
 	} else { // copy ABGR8888
 		ret = Abgr8888CopyByRga(rgaBuffer_info, srcBuffer);
 		if (ret) {
 			EB_ALOGE("Failed to prepare rga buffer for RGA rotate %d", ret);
 			goto out;
 		}
+		DumpLayer("cache_rgba", DUMP_CACHE, {.mbuffer = rgaBuffer_info.fb_rga,
+			  .width = rgaBuffer_info.fb_rga->GetStride(),
+			  .height = rgaBuffer_info.fb_rga->GetHeight(),
+			  .format = DRM_FORMAT_ABGR8888},
+			  -1, rgaBuffer_info.buffer_time_line);
 	}
-
-	rgaBuffer_info.buffer_time_line = buffer_time_line;
 
 	rgaBuffer_info.state = RGA_BUFFER_PENDING;
 
@@ -1205,15 +1250,10 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 
 	// 取帧
 	rgaBuffer_info_t &rgaBuffer_info = rgaBuffer_infos[rgaBuffer_index];
-	rgaBuffer_info_t &last_rgaBuffer_info = rgaBuffer_infos[1 - rgaBuffer_info.index];
+	rgaBuffer_info_t &last_rgaBuffer_info = rgaBuffer_infos[1 - rgaBuffer_index];
 	rgaBuffer_info.state = RGA_BUFFER_DISPLAYING;
 	rgaBuffer_index = 1 - rgaBuffer_index;
 
-	rgaBuffer_info.UnLock();
-	if (rgaBuffer_info.Lock()) {
-		Unlock();
-		goto OUT;
-	}
 	if (clear_a2comp)
 		rgaBuffer_info.bClearA2comp = true;
 	else
@@ -1224,17 +1264,31 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	rgaBuffer_info.bCommitWhiteFrame = false;
 
 	// 无差异时丢帧判断
-	if (last_rgaBuffer_info.panel_color == rgaBuffer_info.panel_color) {
-		if (rgaBuffer_info.panel_color)
-			check_size = ebc_buf_info.width * ebc_buf_info.height * 4;
+	if (last_rgaBuffer_info.panel_color == rgaBuffer_info.panel_color &&
+	    rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL) {
+		EB_ALOGD_IF("check diff: last timeline = %u index = %d rga = %p vir = %p"
+			    ", curr timeline = %u index = %d rga = %p vir = %p",
+			    last_rgaBuffer_info.buffer_time_line, last_rgaBuffer_info.index,
+			    last_rgaBuffer_info.fb_rga.get(), last_rgaBuffer_info.fb_vir,
+			    rgaBuffer_info.buffer_time_line, rgaBuffer_info.index,
+			    rgaBuffer_info.fb_rga.get(), rgaBuffer_info.fb_vir);
+		DumpLayer("diff_last", DUMP_OTHER, {.mbuffer = last_rgaBuffer_info.fb_rga,
+			  .width = last_rgaBuffer_info.fb_rga->GetStride(),
+			  .height = last_rgaBuffer_info.fb_rga->GetHeight(),
+			  .format = static_cast<int>(last_rgaBuffer_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12)},
+			  -1, last_rgaBuffer_info.buffer_time_line);
+		DumpLayer("diff_curr", DUMP_OTHER, {.mbuffer = rgaBuffer_info.fb_rga,
+			  .width = rgaBuffer_info.fb_rga->GetStride(),
+			  .height = rgaBuffer_info.fb_rga->GetHeight(),
+			  .format = static_cast<int>(rgaBuffer_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12)},
+			  -1, rgaBuffer_info.buffer_time_line);
+
+		check_size = ebc_buf_info.width * ebc_buf_info.height * (rgaBuffer_info.panel_color ? 4 : 1);
+		if (is_normal_or_regal_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_))
+			diff = check_diff_percent((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir,
+						  update_diff_percent(), check_size);
 		else
-			check_size = ebc_buf_info.width * ebc_buf_info.height;
-		if (rgaBuffer_info.fb_vir != NULL && last_rgaBuffer_info.fb_vir != NULL) {
-			if (is_normal_or_regal_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_))
-				diff = check_diff_percent((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir, update_diff_percent(), check_size);
-			else
-				diff = check_diff((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir, check_size);
-		}
+			diff = check_diff((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir, check_size);
 	}
 	if (!diff && // 当前帧与上一帧相同
 	    !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo) && // 不是不可丢帧
@@ -1243,7 +1297,8 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	    !is_delay_power_mode()) //不是延迟电源模式
 	{
 		// 不带模式继承地跳过当前帧
-		EB_ALOGD_IF("same frame, drop this frame");
+		EB_ALOGD_IF("same frame, drop this frame, timeline = %d index = %d",
+			rgaBuffer_info.buffer_time_line, rgaBuffer_info.index);
 		Unlock();
 		goto OUT;
 	}
@@ -1274,7 +1329,10 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 				if (rgaBuffer_infos[rgaBuffer_index].state == RGA_BUFFER_PENDING) {
 					lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
 					drop_due_to_new_frame = true;
-					EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+					EB_ALOGD_IF("new frame signal or work exit, drop this frame"
+						    ", timeline = %d index = %d",
+						    rgaBuffer_info.buffer_time_line,
+						    rgaBuffer_info.index);
 					Unlock();
 					goto OUT;
 				}
@@ -1285,7 +1343,10 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 				if (wait_ret != -ETIMEDOUT) {
 					lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
 					drop_due_to_new_frame = true;
-					EB_ALOGD_IF("new frame signal or work exit, drop this frame");
+					EB_ALOGD_IF("new frame signal or work exit, drop this frame"
+						    ", timeline = %d index = %d",
+						    rgaBuffer_info.buffer_time_line,
+						    rgaBuffer_info.index);
 					Unlock();
 					goto OUT;
 				}
@@ -1307,24 +1368,29 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 	// 处理和送帧，此处往后不丢帧
 	ret = SetEbookMode(rgaBuffer_info);
 	if (ret) {
-		EB_ALOGE("SetEbookMode failed, ret=%d", ret);
+		EB_ALOGE("SetEbookMode failed, ret=%d, frame timeline = %d index = %d",
+			ret, rgaBuffer_info.buffer_time_line, rgaBuffer_info.index);
 		goto OUT;
 	}
 	if (rgaBuffer_info.bCommitWhiteFrame) {
 		ret = EbcCommitWhiteFrame(rgaBuffer_info);
 		if (ret) {
-			EB_ALOGE("EbcCommitWhiteFrame failed, ret=%d", ret);
+			EB_ALOGE("EbcCommitWhiteFrame failed, ret=%d"
+				 ", frame timeline = %d index = %d",
+				 ret, rgaBuffer_info.buffer_time_line, rgaBuffer_info.index);
 			goto OUT;
 		}
 	}
 	ret = ConvertToY8ByRkcfa(rgaBuffer_info);
 	if (ret) {
-		EB_ALOGE("ConvertToY8ByRkcfa failed, ret=%d", ret);
+		EB_ALOGE("ConvertToY8ByRkcfa failed, ret=%d, frame timeline = %d index = %d",
+			ret, rgaBuffer_info.buffer_time_line, rgaBuffer_info.index);
 		goto OUT;
 	}
 	ret = EbcCommit(rgaBuffer_info);
 	if (ret) {
-		EB_ALOGE("EbcCommit failed, ret=%d", ret);
+		EB_ALOGE("EbcCommit failed, ret=%d, frame timeline = %d index = %d",
+			ret, rgaBuffer_info.buffer_time_line, rgaBuffer_info.index);
 		goto OUT;
 	}
 
@@ -1603,9 +1669,9 @@ int EBookCvtCommit::EbcCommitWhiteFrame(rgaBuffer_info_t &rgaBuffer_info)
 	gray_cur_buffer = gray16_buffer;
 	gray_cur_fd = gray16_fd;
 
-	DumpLayer("y4", DUMP_Y4, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
-		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height},
-		rgaBuffer_info.mRefreshMode, rgaBuffer_info.buffer_time_line);
+	DumpLayer("rkcfa_y8", DUMP_RKCFA, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
+		  .height = ebc_buf_info.height, .format = DRM_FORMAT_Y8},
+		  rgaBuffer_info.mRefreshMode, rgaBuffer_info.buffer_time_line);
 
 	commit_buf_info.win_x1 = 0;
 	commit_buf_info.win_x2 = ebc_buf_info.width;
@@ -1652,9 +1718,9 @@ int EBookCvtCommit::EbcCommit(rgaBuffer_info_t &rgaBuffer_info)
 	gray_cur_buffer = gray16_buffer;
 	gray_cur_fd = gray16_fd;
 
-	DumpLayer("y4", DUMP_Y4, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
-		.height = ebc_buf_info.height, .size = ebc_buf_info.width * ebc_buf_info.height},
-		rgaBuffer_info.mRefreshMode, rgaBuffer_info.buffer_time_line);
+	DumpLayer("rkcfa_y8", DUMP_RKCFA, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
+		  .height = ebc_buf_info.height, .format = DRM_FORMAT_Y8},
+		  rgaBuffer_info.mRefreshMode, rgaBuffer_info.buffer_time_line);
 
 	commit_buf_info.win_x1 = 0;
 	commit_buf_info.win_x2 = ebc_buf_info.width;

@@ -38,7 +38,7 @@ enum rga_buffer_state {
 class rgaBuffer_info_t {
 public:
 	int Lock() {
-		if (!fb_rga)
+		if (fb_rga == NULL)
 			return -1;
 
 		fb_fd = fb_rga->GetFd();
@@ -51,11 +51,9 @@ public:
 		return 0;
 	}
 	int UnLock() {
-		if (!fb_rga)
-			return -1;
-
 		if (fb_vir != NULL) {
-			fb_rga->UnLock(fb_vir);
+			if (fb_rga != NULL)
+				fb_rga->UnLock(fb_vir);
 			fb_vir = NULL;
 		}
 
@@ -68,7 +66,7 @@ public:
 	int fb_fd;
 	void *fb_vir = NULL;
 
-	long buffer_time_line;
+	uint32_t buffer_time_line;
 
 	int panel_color = -1;
 
@@ -95,11 +93,11 @@ struct c2p_buf_info_t {
 enum DumpLayerType
 {
 	/*1*/
-	DUMP_Y4 = 1 << 0,
+	DUMP_RKCFA = 1 << 0,
 	/*2*/
-	DUMP_Y8 = 1 << 1,
+	DUMP_CACHE = 1 << 1,
 	/*4*/
-	DUMP_RGBA = 1 << 2,
+	DUMP_SRC = 1 << 2,
 	/*8*/
 	DUMP_OTHER = 1 << 3,
 };
@@ -109,7 +107,8 @@ struct DumpBufInfo {
 	void *buffer = nullptr;
 	int width;
 	int height;
-	int size;
+	int size = 0;
+	int format;
 };
 
 enum EBOOK_POWER_STATE {
@@ -139,7 +138,7 @@ private:
 	int SignalFinishFence(std::shared_ptr<EBookBackendContext> abCtx);
 	int AllocRgaBuffer(std::shared_ptr<EBookBuffer> &dstBuffer, enum rga_buffer_type type, int width, int height, int32_t format);
 	int ConvertByRga(const EBookImageInfo &srcBuffer,const std::shared_ptr<EBookBuffer> dstBuffer);
-	int DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode, long timeline);
+	int DumpLayer(const char* layer_name, enum DumpLayerType type, DumpBufInfo buf, int mode, uint32_t timeline);
 
 	int Abgr8888CopyByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer);
 	int Abgr8888ToNv12ByRga(rgaBuffer_info_t &rgaBuffer_info, const EBookImageInfo &srcBuffer);
@@ -184,6 +183,8 @@ private:
 
 	bool bSchedConfig_ = false;
 
+	mutable pthread_mutex_t mDumpPropMutex_;
+
 	int ebc_fd = -1;
 	void *ebc_buffer_base = NULL;
 	int ebc_support_regal = 0;
@@ -211,9 +212,9 @@ private:
 	bool delay_resume = false;
 	bool delay_power_off = false;
 
-	long buffer_time_line = 0;
-	long last_show_time_line = 0;
-	long show_time_line = 0;
+	uint32_t buffer_time_line = 0;
+	uint32_t last_show_time_line = 0;
+	uint32_t show_time_line = 0;
 
 	int rgaBuffer_index = 0;
 	std::shared_ptr<EBookBufferQueue> mPtrY8CacheBQ_;

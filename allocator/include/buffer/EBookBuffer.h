@@ -42,6 +42,7 @@ public:
     uint32_t GetFourccFormat();
     uint64_t GetModifier();
     uint64_t GetBufferId();
+    bool GetIsOccupied();
     EBookUniqueFd GetFinishFence();
     int SetFinishFence(int fence);
     int WaitFinishFence();
@@ -55,6 +56,7 @@ public:
 
 private:
     uint64_t uId;
+    bool bIsOccupied_;
     // BufferInfo
     int iFd_;
     int iWidth_;

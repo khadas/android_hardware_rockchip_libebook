@@ -88,8 +88,19 @@ std::shared_ptr<EBookBuffer> EBookBufferQueue::DequeueBuffer(
     std::lock_guard<std::mutex> lk(mtx_);
     if (bufferQueue_.size() == iMaxBufferSize_)
     {
-        currentBuffer_ = bufferQueue_.front();
-        bufferQueue_.pop();
+        for (int i = 0; i < iMaxBufferSize_; i ++) {
+            currentBuffer_ = bufferQueue_.front();
+            bufferQueue_.pop();
+            if (!currentBuffer_->GetIsOccupied()) {
+                break;
+            }
+            bufferQueue_.push(currentBuffer_);
+            currentBuffer_ = NULL;
+        }
+        if (currentBuffer_ == NULL) {
+            EB_ALOGE("No unoccupied buffer");
+            return NULL;
+        }
         if (NeedsReallocation(w, h, stride, fourcc_format, usage))
         {
             currentBuffer_ = std::make_shared<EBookBuffer>(

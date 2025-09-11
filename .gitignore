@@ -2,3 +2,4 @@ install/
 build/
 .vscode/
 include/EBookGitVersion.h
+*.patch
