@@ -96,6 +96,10 @@ const char* kDmaHeapDevice[] = {
     "/dev/dma_heap/system-dma32",
     "/dev/dma_heap/system-uncached",
     "/dev/dma_heap/system-uncached-dma32",
+    "/dev/system",
+    "/dev/system-dma32",
+    "/dev/system-uncached",
+    "/dev/system-uncached-dma32",
 };
 
 static constexpr char kIonDevice[] = "/dev/ion";
@@ -114,6 +118,7 @@ int EBookAllocator::Init()
         else
         {
             auto ret = dmabuf_heap_fds_.insert({heap_path, fd});
+            EB_ALOGI("open %s success! fd=%d", heap_path, fd);
         }
     }
 
@@ -147,10 +152,10 @@ int EBookAllocator::GetDmaBufferHeapFd(uint64_t usage)
     //         break;
     // }
 
-    dmabuffer_device_name = "/dev/dma_heap/system-dma32";
-
     int fd_dmabuffer_heap = 0;
-    auto it               = dmabuf_heap_fds_.find(dmabuffer_device_name);
+    auto it = dmabuf_heap_fds_.find("/dev/dma_heap/system-dma32");
+    if (it != dmabuf_heap_fds_.end()) return it->second;
+    it = dmabuf_heap_fds_.find("/dev/system-dma32");
     if (it != dmabuf_heap_fds_.end()) return it->second;
 
     return -1;
@@ -292,6 +297,7 @@ int EBookAllocator::Alloc(uint32_t stride, uint32_t h_stride,
 
     if (dmabuf_heap_fds_.size() > 0)
     {
+        EB_ALOGI("alloc dma heap buffer");
         int dma_device_fd = GetDmaBufferHeapFd(usage);
         if (dma_device_fd <= 0)
         {
@@ -326,6 +332,7 @@ int EBookAllocator::Alloc(uint32_t stride, uint32_t h_stride,
     }
     else
     {
+        EB_ALOGI("alloc ion buffer");
         size_t align    = 0;
         int prot        = PROT_READ | PROT_WRITE;
         int map_flags   = MAP_SHARED;

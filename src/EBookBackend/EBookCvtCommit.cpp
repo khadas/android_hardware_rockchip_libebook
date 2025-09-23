@@ -1570,12 +1570,10 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 	rkcfa_para.nDstBufFd = gray16_fd;
 	rkcfa_para.pPrevBuffer = (unsigned char *)gray_cur_buffer;
 	rkcfa_para.nPrevBufFd = gray_cur_fd;
-#ifndef RK356X
 	rkcfa_para.pPrevC2pBuffer = (unsigned char *)c2p_curr_buf.buf;
 	rkcfa_para.nPrevC2pBufFd = c2p_curr_buf.fd;
 	rkcfa_para.pCurrC2pBuffer = (unsigned char *)c2p_next_buf.buf;
 	rkcfa_para.nCurrC2pBufFd = c2p_next_buf.fd;
-#endif
 	property_get("persist.ebook.contgain", value, "64");
 	rkcfa_para.nContrastGain = atoi(value);  // contrast gain,   range: [0, 128], default: 64
 	property_get("persist.ebook.satugain", value, "64");
