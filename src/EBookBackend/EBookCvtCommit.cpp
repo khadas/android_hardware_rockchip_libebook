@@ -192,6 +192,14 @@ void EBookCvtCommit::Queue(std::shared_ptr<EBookBackendContext> abCtx)
 		sw_sync_fence_create(timeline_fd_, cFenceName_, abCtx->iFenceTimeline_);
 	abCtx->ufCurrentFinishFence_.Set(iFinishFence);
 
+	if (!is_drm_fourcc(abCtx->mNext_.mBufferInfo_.iFormat_)) {
+		uint32_t origin_format = abCtx->mNext_.mBufferInfo_.iFormat_;
+		abCtx->mNext_.mBufferInfo_.iFormat_ =
+			lookup_fourcc_by_rga_format(get_format_from_android_hal(origin_format));
+		EB_ALOGD_IF("fix format from 0x%x to 0x%x", origin_format,
+			abCtx->mNext_.mBufferInfo_.iFormat_);
+	}
+
 	EB_ALOGD_IF("FrameNo=%d Creat Fence %s next-Buffer-Id=0x%" PRIx64
 			" iFinishFence=%d refreshMode=%d onceFullRefresh=%s"
 			" bIsSuspend_=%s bIsResume_=%s bIsPowerOff_=%s bIsPowerOn_=%s",
@@ -444,6 +452,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 	int dump_layer_cnt = 0;
 	bool multiframe = false;
 	char data_name[100];
+	char format_str[5] = {0,0,0,0,0};
 	char suffix[4];
 	FILE * pfile = NULL;
 
@@ -482,16 +491,33 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		goto OUT;
 
 	system("mkdir -p /data/dump/ && chmod 777 /data/dump/");
-
+	if (buf.mbuffer) {
+		buf.width = buf.mbuffer->GetWidth();
+		buf.height = buf.mbuffer->GetHeight();
+		buf.format = static_cast<int>(buf.mbuffer->GetFourccFormat());
+	}
 	layer_width = buf.width;
 	layer_height = buf.height;
 	switch(buf.format) {
+		case DRM_FORMAT_RGB888:
+		case DRM_FORMAT_BGR888:
+			strncpy(suffix, "rgb", 4);
+			layer_size = buf.size ? buf.size : layer_width * layer_height * 3;
+			break;
+		case DRM_FORMAT_XRGB8888:
+		case DRM_FORMAT_XBGR8888:
+		case DRM_FORMAT_RGBX8888:
+		case DRM_FORMAT_BGRX8888:
+		case DRM_FORMAT_ARGB8888:
 		case DRM_FORMAT_ABGR8888:
+		case DRM_FORMAT_RGBA8888:
+		case DRM_FORMAT_BGRA8888:
 			strncpy(suffix, "rgb", 4);
 			layer_size = buf.size ? buf.size : layer_width * layer_height * 4;
 			break;
 		case DRM_FORMAT_NV12:
 		case DRM_FORMAT_Y8:
+			buf.format = DRM_FORMAT_Y8;
 			strncpy(suffix, "yuv", 4);
 			layer_size = buf.size ? buf.size : layer_width * layer_height;
 			break;
@@ -505,7 +531,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		buffer = buf.buffer;
 	} else if (buf.mbuffer) {
 		int ret = buf.mbuffer->Lock(&buffer);
-		if (ret) {
+		if (ret || !buffer) {
 			EB_ALOGE("dump surface layer_name: %s, no buffer", layer_name);
 			return -1;
 		}
@@ -520,17 +546,24 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		return -1;
 	}
 
+	strncpy(format_str, (char *)&buf.format, 4);
+	for (int i = 4; i >= 0; i--) {
+		if (format_str[i] == ' ')
+			format_str[i] = '\0';
+	}
 	if (!multiframe) {
 		if (mode >= 0)
-			sprintf(data_name,"/data/dump/dmlayer_%s_%u_%d_%d_%d_%d.%s", layer_name,
-				timeline, dump_cnt, mode, layer_width,layer_height, suffix);
+			sprintf(data_name,"/data/dump/dmlayer_%s_%s_%u_%d_%d_%d_%d.%s", layer_name,
+				format_str, timeline, dump_cnt, mode, layer_width,
+				layer_height, suffix);
 		else
-			sprintf(data_name,"/data/dump/dmlayer_%s_%u_%d_%d_%d.%s", layer_name,
-				timeline, dump_cnt, layer_width, layer_height, suffix);
+			sprintf(data_name,"/data/dump/dmlayer_%s_%s_%u_%d_%d_%d.%s", layer_name,
+				format_str, timeline, dump_cnt, layer_width, layer_height,
+				suffix);
 		pfile = fopen(data_name,"wb");
 	} else {
-		sprintf(data_name,"/data/dump/dmlayer_%s_%d_%d.%s", layer_name, layer_width,
-			layer_height, suffix);
+		sprintf(data_name,"/data/dump/dmlayer_%s_%s_%d_%d.%s", layer_name,
+			format_str, layer_width, layer_height, suffix);
 		if (DumpSurfaceCount[index] == dump_layer_cnt) {
 			pfile = fopen(data_name,"wb");
 		} else {
@@ -538,7 +571,7 @@ int EBookCvtCommit::DumpLayer(const char* layer_name, enum DumpLayerType type, D
 		}
 	}
 
-	EB_ALOGD("dump surface: %s, w:%d, h:%d, format:0x%x", data_name, layer_width, layer_height, buf.format);
+	EB_ALOGD("dump surface: %s, w:%d, h:%d, format:%s", data_name, layer_width, layer_height, format_str);
 
 	if(pfile) {
 		if (!multiframe) {
@@ -892,6 +925,14 @@ int EBookCvtCommit::check_transition_rendering(void)
 	return is_transition_enable;
 }
 
+bool EBookCvtCommit::skip_no_diff_frame(void)
+{
+	char value_str[PROPERTY_VALUE_MAX];
+
+	property_get("persist.ebook.skip_no_diff_frame", value_str, "1");
+	return !!atoi(value_str);
+}
+
 bool EBookCvtCommit::EBookDropPrevBuffer(void) {
 	if (ioctl(ebc_fd, EBC_DROP_PREV_BUFFER, NULL)) {
 		EB_ALOGD_IF("regal: drop prev kernel dsp buf failed\n");
@@ -1021,55 +1062,38 @@ out:
 
 static int check_diff(const uint8_t *p1, const uint8_t *p2, size_t remaining)
 {
-	if (remaining >= 128) {
-		__builtin_prefetch(p1 + 64, 0, 0);
-		__builtin_prefetch(p2 + 64, 0, 0);
-	}
-
 	while (remaining >= 64) {
-		uint8x16_t xor0 = veorq_u8(vld1q_u8(p1), vld1q_u8(p2));
-		uint8x16_t xor1 = veorq_u8(vld1q_u8(p1 + 16), vld1q_u8(p2 + 16));
-		uint8x16_t xor2 = veorq_u8(vld1q_u8(p1 + 32), vld1q_u8(p2 + 32));
-		uint8x16_t xor3 = veorq_u8(vld1q_u8(p1 + 48), vld1q_u8(p2 + 48));
-
-		uint8x16_t combined = vorrq_u8(vorrq_u8(xor0, xor1), vorrq_u8(xor2, xor3));
+		uint8x16_t cmp0 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1), vld1q_u8(p2)), 7);
+		uint8x16_t cmp1 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1 + 16), vld1q_u8(p2 + 16)), 7);
+		uint8x16_t cmp2 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1 + 32), vld1q_u8(p2 + 32)), 7);
+		uint8x16_t cmp3 = vshrq_n_u8(vceqq_u8(vld1q_u8(p1 + 48), vld1q_u8(p2 + 48)), 7);
+		uint8x16_t cmp = vaddq_u8(vaddq_u8(cmp0, cmp1), vaddq_u8(cmp2, cmp3));
 
 		p1 += 64;
 		p2 += 64;
 		remaining -= 64;
 
-		if (remaining >= 64) {
-			__builtin_prefetch(p1, 0, 0);
-			__builtin_prefetch(p2, 0, 0);
-		}
-
-		uint64x2_t combined64 = vreinterpretq_u64_u8(combined);
-		if ((vgetq_lane_u64(combined64, 0) | vgetq_lane_u64(combined64, 1)) != 0) {
+		uint64x2_t diff = vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(cmp)));
+		if (64 - (vgetq_lane_u64(diff, 0) + vgetq_lane_u64(diff, 1)))
 			return 1;
-		}
-
-		p1 += 64;
-		p2 += 64;
-		remaining -= 64;
 	}
 
 	while (remaining >= 16) {
-		uint8x16_t v1 = vld1q_u8(p1);
-		uint8x16_t v2 = vld1q_u8(p2);
-		uint8x16_t xor_val = veorq_u8(v1, v2);
+		uint8x16_t cmp = vshrq_n_u8(vceqq_u8(vld1q_u8(p1), vld1q_u8(p2)), 7);
 
 		p1 += 16;
 		p2 += 16;
 		remaining -= 16;
 
-		uint64x2_t cmp64 = vreinterpretq_u64_u8(xor_val);
-		if ((vgetq_lane_u64(cmp64, 0) | vgetq_lane_u64(cmp64, 1)) != 0) {
+		uint64x2_t diff = vpaddlq_u32(vpaddlq_u16(vpaddlq_u8(cmp)));
+		if (16 - (vgetq_lane_u64(diff, 0) + vgetq_lane_u64(diff, 1)))
 			return 1;
-		}
 	}
 
 	while (remaining > 0) {
-		if (*p1 != *p2) return 1;
+		if (*p1 != *p2) {
+			return 1;
+		}
 		p1++;
 		p2++;
 		remaining--;
@@ -1152,7 +1176,7 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 		rgaBuffer_info.mRefreshInfo = abCtx->mRefreshInfo_;
 	}
 
-	DumpLayer("src_rgba", DUMP_SRC, {.fd = srcBuffer.mBufferInfo_.iFd_,
+	DumpLayer("src", DUMP_SRC, {.fd = srcBuffer.mBufferInfo_.iFd_,
 		  .width = srcBuffer.mBufferInfo_.iStride_,
 		  .height = srcBuffer.mBufferInfo_.iHeight_,
 		  .format = srcBuffer.mBufferInfo_.iFormat_},
@@ -1175,23 +1199,15 @@ void EBookCvtCommit::CacheBuffer(std::shared_ptr<EBookBackendContext> abCtx)
 			EB_ALOGE("Failed to prepare rga buffer for RGA rotate %d", ret);
 			goto out;
 		}
-		DumpLayer("cache_y8", DUMP_CACHE, {.mbuffer = rgaBuffer_info.fb_rga,
-			  .width = rgaBuffer_info.fb_rga->GetStride(),
-			  .height = rgaBuffer_info.fb_rga->GetHeight(),
-			  .format = DRM_FORMAT_NV12},
-			  -1, rgaBuffer_info.buffer_time_line);
 	} else { // copy ABGR8888
 		ret = Abgr8888CopyByRga(rgaBuffer_info, srcBuffer);
 		if (ret) {
 			EB_ALOGE("Failed to prepare rga buffer for RGA rotate %d", ret);
 			goto out;
 		}
-		DumpLayer("cache_rgba", DUMP_CACHE, {.mbuffer = rgaBuffer_info.fb_rga,
-			  .width = rgaBuffer_info.fb_rga->GetStride(),
-			  .height = rgaBuffer_info.fb_rga->GetHeight(),
-			  .format = DRM_FORMAT_ABGR8888},
-			  -1, rgaBuffer_info.buffer_time_line);
 	}
+	DumpLayer("cache", DUMP_CACHE, {.mbuffer = rgaBuffer_info.fb_rga},
+		  -1, rgaBuffer_info.buffer_time_line);
 
 	rgaBuffer_info.state = RGA_BUFFER_PENDING;
 
@@ -1225,6 +1241,9 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 				wait_ret = WaitForSignalOrExitLocked(auto_clear_a2comp * 1000000);
 			if (wait_ret == -ETIMEDOUT) {
 				clear_a2comp = true;
+			} else if (wait_ret) {
+				Unlock();
+				return;
 			}
 		} else if (is_delay_power_mode() && rgaBuffer_infos[1 - rgaBuffer_index].state == RGA_BUFFER_IDLE) {
 			// 若是延迟全刷，且没有等待显示内容，则补刷一帧
@@ -1272,15 +1291,9 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 			    last_rgaBuffer_info.fb_rga.get(), last_rgaBuffer_info.fb_vir,
 			    rgaBuffer_info.buffer_time_line, rgaBuffer_info.index,
 			    rgaBuffer_info.fb_rga.get(), rgaBuffer_info.fb_vir);
-		DumpLayer("diff_last", DUMP_OTHER, {.mbuffer = last_rgaBuffer_info.fb_rga,
-			  .width = last_rgaBuffer_info.fb_rga->GetStride(),
-			  .height = last_rgaBuffer_info.fb_rga->GetHeight(),
-			  .format = static_cast<int>(last_rgaBuffer_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12)},
+		DumpLayer("diff_last", DUMP_OTHER, {.mbuffer = last_rgaBuffer_info.fb_rga},
 			  -1, last_rgaBuffer_info.buffer_time_line);
-		DumpLayer("diff_curr", DUMP_OTHER, {.mbuffer = rgaBuffer_info.fb_rga,
-			  .width = rgaBuffer_info.fb_rga->GetStride(),
-			  .height = rgaBuffer_info.fb_rga->GetHeight(),
-			  .format = static_cast<int>(rgaBuffer_info.panel_color ? DRM_FORMAT_ABGR8888 : DRM_FORMAT_NV12)},
+		DumpLayer("diff_curr", DUMP_OTHER, {.mbuffer = rgaBuffer_info.fb_rga},
 			  -1, rgaBuffer_info.buffer_time_line);
 
 		check_size = ebc_buf_info.width * ebc_buf_info.height * (rgaBuffer_info.panel_color ? 4 : 1);
@@ -1290,7 +1303,7 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		else
 			diff = check_diff((uint8_t *)rgaBuffer_info.fb_vir, (uint8_t *)last_rgaBuffer_info.fb_vir, check_size);
 	}
-	if (!diff && // 当前帧与上一帧相同
+	if (skip_no_diff_frame() && !diff && // 当前帧与上一帧相同
 	    !is_non_droppable_frame(rgaBuffer_info.mRefreshInfo) && // 不是不可丢帧
 	    !drop_due_to_new_frame && // 不是帧等待的新帧
 	    !rgaBuffer_info.bClearA2comp && // 不是A2补偿帧
@@ -1323,10 +1336,11 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 		    !is_fast_refresh_mode(rgaBuffer_info.mRefreshInfo.mRefreshMode_)) { // 不是快速刷新模式
 			EB_ALOGD_IF("waiting for new frame");
 			if (drop_method & (1 << 1)) {
-				Unlock();
-				usleep(waiting_time * 1000);
-				Lock();
-				if (rgaBuffer_infos[rgaBuffer_index].state == RGA_BUFFER_PENDING) {
+				wait_ret = WaitForTimeoutOrExitLocked(waiting_time * 1000000);
+				if (wait_ret == -EINTR) {
+					Unlock();
+					goto OUT;
+				} else if (rgaBuffer_infos[rgaBuffer_index].state == RGA_BUFFER_PENDING) {
 					lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
 					drop_due_to_new_frame = true;
 					EB_ALOGD_IF("new frame signal or work exit, drop this frame"
@@ -1340,7 +1354,10 @@ void EBookCvtCommit::FetchAndProcessBuffer(void)
 				EB_ALOGD_IF("waiting for new frame");
 				//wait for new frame
 				wait_ret = WaitForSignalOrExitLocked(waiting_time * 1000000);
-				if (wait_ret != -ETIMEDOUT) {
+				if (wait_ret == -EINTR) {
+					Unlock();
+					goto OUT;
+				} else if (wait_ret != -ETIMEDOUT) {
 					lastRefreshInfo = rgaBuffer_info.mRefreshInfo;
 					drop_due_to_new_frame = true;
 					EB_ALOGD_IF("new frame signal or work exit, drop this frame"
@@ -1635,8 +1652,7 @@ int EBookCvtCommit::ConvertToY8ByRkcfa(rgaBuffer_info_t &rgaBuffer_info)
 		rkcfa_para.nStretchWhite = atoi(value); // stretch white level, range: [128, 255], default: 255
 	}
 
-	int ret = rkcfa_proc(rkcfa_ctx, &rkcfa_para);
-	if (ret)
+	if (rkcfa_proc(rkcfa_ctx, &rkcfa_para))
 		EB_ALOGE("rkcfa_proc failed!!!!");
 
 	return 0;
@@ -1667,7 +1683,7 @@ int EBookCvtCommit::EbcCommitWhiteFrame(rgaBuffer_info_t &rgaBuffer_info)
 	gray_cur_buffer = gray16_buffer;
 	gray_cur_fd = gray16_fd;
 
-	DumpLayer("rkcfa_y8", DUMP_RKCFA, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
+	DumpLayer("rkcfa", DUMP_RKCFA, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
 		  .height = ebc_buf_info.height, .format = DRM_FORMAT_Y8},
 		  rgaBuffer_info.mRefreshMode, rgaBuffer_info.buffer_time_line);
 
@@ -1716,7 +1732,7 @@ int EBookCvtCommit::EbcCommit(rgaBuffer_info_t &rgaBuffer_info)
 	gray_cur_buffer = gray16_buffer;
 	gray_cur_fd = gray16_fd;
 
-	DumpLayer("rkcfa_y8", DUMP_RKCFA, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
+	DumpLayer("rkcfa", DUMP_RKCFA, {.buffer = gray16_buffer, .width = ebc_buf_info.width,
 		  .height = ebc_buf_info.height, .format = DRM_FORMAT_Y8},
 		  rgaBuffer_info.mRefreshMode, rgaBuffer_info.buffer_time_line);
 

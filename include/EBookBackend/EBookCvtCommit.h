@@ -169,6 +169,7 @@ private:
 	int update_bw_repair(void);
 	int update_diff_percent(void);
 	int check_transition_rendering(void);
+	bool skip_no_diff_frame(void);
 	int CreateC2pBuf(c2p_buf_info_t &c2p_buf, int cfa_fd);
 	int GetC2pBufUseCfaFd(c2p_buf_info_t &c2p_buf, int cfa_fd);
 

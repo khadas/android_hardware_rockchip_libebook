@@ -144,17 +144,26 @@ EBookError EBook::CheckVersion(const char *version_str)
         return EBookError::BadVersion;
     }
 
-    // 3. 若主版本低于库版本号，则认为版本不匹配，失败
-    if (intput_major < mVersion_.iMajor_)
+    // 3. 库的主版本更新存在不兼容API，若目标主版本不等于库主版本号，则认为版本不匹配，失败
+    if (intput_major != mVersion_.iMajor_)
     {
         EB_ALOGE(
-            "CheckVersion: LibVesion=%s, CallerVersion=%s, caller major is too "
-            "old to EBookInit fail. Please updated version into %s",
-            EBOOK_VERSION, version_str, EBOOK_VERSION);
+            "CheckVersion: LibVesion=%s, CallerVersion=%s, caller major does not "
+            "match the library version (%d != %d). Please updated version into %s",
+            EBOOK_VERSION, version_str, intput_major, mVersion_.iMajor_, EBOOK_VERSION);
+        return EBookError::BadVersion;
+    }
+    // 4. 库的次版本更新向下兼容，若目标次版本高于库次版本号，则认为版本不匹配，失败
+    if (input_minor > mVersion_.iMinor_)
+    {
+        EB_ALOGE(
+            "CheckVersion: LibVesion=%s, CallerVersion=%s, caller minor is too "
+            "new to EBookInit fail (%d > %d). Please updated version into %s",
+            EBOOK_VERSION, version_str, input_minor, mVersion_.iMinor_, EBOOK_VERSION);
         return EBookError::BadVersion;
     }
 
-    // 4. 打印版本号
+    // 5. 打印版本号
     EB_ALOGI("CheckVersion Success! LibVesion=%s, CallerVersion=%s",
              EBOOK_VERSION, version_str);
     return EBookError::None;

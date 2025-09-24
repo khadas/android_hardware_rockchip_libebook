@@ -73,6 +73,32 @@ int Worker::WaitForSignalOrExitLocked(int64_t max_nanoseconds)
     return ret;
 }
 
+int Worker::WaitForTimeoutOrExitLocked(int64_t max_nanoseconds)
+{
+    int ret = 0;
+    if (should_exit()) return -EINTR;
+
+    std::unique_lock<std::mutex> lk(mutex_, std::adopt_lock);
+
+    lk.unlock();
+
+    if (max_nanoseconds >= 0)
+    {
+        std::this_thread::sleep_for(std::chrono::nanoseconds(max_nanoseconds));
+        ret = -ETIMEDOUT;
+    }
+
+    lk.lock();
+
+    // exit takes precedence on timeout
+    if (should_exit()) ret = -EINTR;
+
+    // release leaves mutex locked when going out of scope
+    lk.release();
+
+    return ret;
+}
+
 void Worker::InternalRoutine()
 {
     setpriority(PRIO_PROCESS, 0, priority_);

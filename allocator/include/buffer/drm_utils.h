@@ -27,7 +27,7 @@
      ((format >> 8) & 0xff) && ((format)&0xff))
 
 uint32_t lookup_rga_format_by_fourcc(uint32_t drm_fourcc);
-uint32_t lookup_fourcc_by_rga_format(uint32_t drm_fourcc);
+uint32_t lookup_fourcc_by_rga_format(uint32_t rga_format);
 
 static inline const char* getDrmFourccString(uint32_t drm_fourcc)
 {

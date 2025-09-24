@@ -56,7 +56,7 @@ public:
 
 private:
     uint64_t uId;
-    bool bIsOccupied_;
+    int iIsOccupied_ = 0;
     // BufferInfo
     int iFd_;
     int iWidth_;

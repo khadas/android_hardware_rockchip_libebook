@@ -95,10 +95,15 @@ uint32_t lookup_rga_format_by_fourcc(uint32_t drm_fourcc)
     return entry->second;
 }
 
+static std::unordered_map<uint32_t, uint32_t> drm_fourcc_reverse_table;
 uint32_t lookup_fourcc_by_rga_format(uint32_t rga_format)
 {
-    auto entry = drm_fourcc_table.find(rga_format);
-    if (entry == drm_fourcc_table.end()) return RK_FORMAT_UNKNOWN;
+    auto entry = drm_fourcc_reverse_table.find(rga_format);
+    if (entry != drm_fourcc_reverse_table.end()) return entry->second;
 
-    return entry->first;
+    for (auto &entry : drm_fourcc_table) {
+        drm_fourcc_reverse_table[entry.second] = entry.first;
+        if (rga_format == entry.second) return entry.first;
+    }
+    return DRM_FORMAT_INVALID;
 }

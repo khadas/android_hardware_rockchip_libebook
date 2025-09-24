@@ -47,6 +47,7 @@ protected:
      * exit request, or -ETIMEDOUT if timed out
      */
     int WaitForSignalOrExitLocked(int64_t max_nanoseconds = -1);
+    int WaitForTimeoutOrExitLocked(int64_t max_nanoseconds = -1);
 
     bool should_exit() const { return exit_; }
 
